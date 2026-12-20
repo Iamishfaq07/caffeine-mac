@@ -1,0 +1,28 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build universal app
+        run: UNIVERSAL=1 bash build.sh
+
+      - name: Package
+        run: ditto -c -k --keepParent Caffeine.app "Caffeine-${GITHUB_REF_NAME}.zip"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "Caffeine-${GITHUB_REF_NAME}.zip" \
+            --title "Caffeine $GITHUB_REF_NAME" \
+            --notes-file CHANGELOG.md
