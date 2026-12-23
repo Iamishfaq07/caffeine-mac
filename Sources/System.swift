@@ -76,7 +76,8 @@ enum Lid {
             // Give the root script time to let go first. A new copy of Caffeine looks after the flag itself.
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
                 let id = Bundle.main.bundleIdentifier ?? ""
-                if NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty { recheck() }
+                let others = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { $0.processIdentifier != getpid() }
+                if others.isEmpty { recheck() }
                 exit(0)
             }
         }
