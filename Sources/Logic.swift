@@ -145,9 +145,13 @@ func commandLine(_ command: String, matches query: String) -> Bool {
 struct BusyMeter {
     private(set) var isBusy = false
     private var changingSince: Date?
+    private var lastSample: Date?
 
     /// `cores` is how many cores' worth of CPU is in use.
     mutating func add(cores: Double, at now: Date) {
+        // After sleep, a sample from before it says nothing about now.
+        if let last = lastSample, now.timeIntervalSince(last) > 15 { changingSince = nil }
+        lastSample = now
         let wantsChange = isBusy ? cores < 0.6 : cores >= 1
         guard wantsChange else { changingSince = nil; return }
         let since = changingSince ?? now
@@ -225,6 +229,7 @@ enum Command: Equatable {
 /// Anything the user can do to the flag file can only give normal sleep back or ask for what they already approved.
 func lidGuardScript(pid: Int32, flagPath: String) -> String {
     """
+    export TZ=UTC
     restore() { /usr/bin/pmset -a disablesleep 0; }
     trap 'restore; exit 0' TERM INT
     trap '' HUP
@@ -234,11 +239,12 @@ func lidGuardScript(pid: Int32, flagPath: String) -> String {
       if [ -e \(shellQuoted(flagPath)) ]; then
         /usr/bin/pmset -g | /usr/bin/grep -q 'SleepDisabled[[:space:]]*1' || /usr/bin/pmset -a disablesleep 1
         held=1
-      elif [ "$held" = 1 ]; then
-        restore
+        /bin/sleep 2
+      else
+        [ "$held" = 0 ] || restore
         held=0
+        /bin/sleep 5
       fi
-      /bin/sleep 2
     done
     restore
     """

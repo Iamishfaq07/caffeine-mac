@@ -71,15 +71,19 @@ expect(!commandLine("nmap", matches: ""), "empty query")
 
 // Busy
 var meter = BusyMeter()
-meter.add(cores: 3, at: noon)
+func run(_ cores: Double, from start: Int, to end: Int) {
+    for second in stride(from: start, through: end, by: 5) { meter.add(cores: cores, at: noon + Double(second)) }
+}
+run(3, from: 0, to: 25)
 expect(!meter.isBusy, "a spike is not busy")
-meter.add(cores: 3, at: noon + 30)
+run(3, from: 30, to: 30)
 expect(meter.isBusy, "30 s of work is busy")
-meter.add(cores: 0.1, at: noon + 40); meter.add(cores: 2, at: noon + 100); meter.add(cores: 0.1, at: noon + 110)
-meter.add(cores: 0.1, at: noon + 280)
+run(0.1, from: 35, to: 95); run(2, from: 100, to: 105); run(0.1, from: 110, to: 285)
 expect(meter.isBusy, "a pause in the work does not end it")
-meter.add(cores: 0.1, at: noon + 290)
+run(0.1, from: 290, to: 290)
 expect(!meter.isBusy, "3 quiet minutes end it")
+meter.add(cores: 3, at: noon + 295); meter.add(cores: 3, at: noon + 9000)
+expect(!meter.isBusy, "one sample either side of sleep is not busy")
 
 // Lid reports
 var lid = LidWatch()
@@ -94,6 +98,9 @@ _ = lid.update(closed: true, holding: true, now: noon)
 _ = lid.update(closed: true, holding: false, now: noon + 60)
 lid.systemWillSleep(closed: true, holding: false, now: noon + 61)
 expect(lid.update(closed: false, holding: false, now: noon + 600) == nil, "sleep after the session ended is not a failure")
+
+lid.systemWillSleep(closed: true, holding: false, now: noon)
+expect(lid.update(closed: false, holding: true, now: noon + 600) == nil, "choosing Sleep while docked is not a failure")
 
 // Links
 func command(_ text: String) -> Command? { Command(url: URL(string: text)!, now: noon) }

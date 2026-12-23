@@ -61,9 +61,13 @@ final class CaffeineModel: ObservableObject {
     private var triggersMuted = false
     private var lastTriggers: [Reason] = []
     private var lidHeld = false
+    private var releasePending = false       // we set the kernel's lid flag and still have to clear it
     private var screenWasHidden = false
     private enum GuardState { case stopped, starting, running }
     private var guardState = GuardState.stopped
+    private var guardFlag = false
+    private var guardChecked = Date()
+    private var sitter: Process?
     private var lidWatch = LidWatch()
     private var busyMeter = BusyMeter()
     private var cpu = CPUSampler()
@@ -105,9 +109,11 @@ final class CaffeineModel: ObservableObject {
 
     func start() {
         // The lid flag outlives the app, so clear one left behind by a crash.
-        if defaults.bool(forKey: "lidHeld") { setLidHeld(false) }
+        releasePending = defaults.bool(forKey: "lidHeld")
         Lid.setGuardFlag(false)
         hasLid = Lid.isClosed != nil
+        // Ask for the password now, not hours later when a rule first needs it and nobody is around.
+        if lidGuard, lidMode, hasLid { startGuard() }
 
         if let source = IOPSNotificationCreateRunLoopSource({ context in
             guard let context = context else { return }
@@ -142,7 +148,7 @@ final class CaffeineModel: ObservableObject {
     func shutdown() {
         for assertion in [idleSleep, displaySleep, systemSleep] { assertion.set(false) }
         Lid.setGuardFlag(false)          // the root script sees this, or our exit, and restores normal sleep
-        if lidHeld { setLidHeld(false) }
+        if releasePending { releaseLid() }
     }
 
     func panelOpened() {
@@ -184,7 +190,7 @@ final class CaffeineModel: ObservableObject {
     private func currentTriggers() -> [Reason] {
         var result: [Reason] = []
         if let process = watchedProcess { result.append(.process(process)) }
-        if let app = runningWatchedApp() { result.append(.app(app)) }
+        result += runningWatchedApps().map(Reason.app)
         if autoOnDisplay, Machine.hasExternalDisplay { result.append(.display) }
         if autoOnCharger, Machine.onAC { result.append(.charger) }
         if autoWhenBusy, busyMeter.isBusy { result.append(.busy) }
@@ -195,29 +201,46 @@ final class CaffeineModel: ObservableObject {
         if let report = lidWatch.update(closed: closed, holding: hold, now: Date()) { show(report) }
 
         systemSleep.set(hold)
-        let wasHeld = lidHeld
         let guarded = hold && lidGuard
-        Lid.setGuardFlag(guarded)
+        if guarded != guardFlag {
+            guardFlag = guarded
+            guardChecked = Date()
+            Lid.setGuardFlag(guarded)
+        }
         if guarded, guardState == .stopped { startGuard() }
 
-        // Set it again every time: macOS's power service can clear it behind our back.
-        if hold { setLidHeld(true) } else if wasHeld { setLidHeld(false) }
+        let wasHeld = lidHeld
+        lidHeld = hold
+        if hold {
+            if !releasePending {
+                releasePending = true
+                defaults.set(true, forKey: "lidHeld")
+            }
+            if sitter?.isRunning != true { sitter = Lid.startSitter() }
+            Lid.hold(true)       // every time: macOS's power service can clear it behind our back
+        } else if releasePending {
+            releaseLid()         // or later, if the Mac is docked
+        }
 
-        // The root script takes a moment to let go. Clear the flag once more after that, so a Mac whose
-        // lid is still shut goes to sleep instead of sitting awake in a bag.
+        // The root script takes a moment to let go. Look at the lid once more after that, so a Mac that is
+        // still shut goes to sleep instead of sitting awake in a bag.
         if wasHeld, !hold, guardState == .running {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
                 guard let self = self, !self.lidHeld else { return }
-                Lid.hold(true)
-                Lid.hold(false)
+                Lid.recheck()
             }
         }
     }
 
-    private func setLidHeld(_ on: Bool) {
-        if on != lidHeld || !on { defaults.set(on, forKey: "lidHeld") }
-        lidHeld = on
-        Lid.hold(on)
+    private func releaseLid() {
+        guard !Lid.isDocked else { return }
+        Lid.hold(false)
+        releasePending = false
+        defaults.set(false, forKey: "lidHeld")
+        if guardState != .running {
+            sitter?.terminate()
+            sitter = nil
+        }
     }
 
     @objc private func tick() {
@@ -235,6 +258,21 @@ final class CaffeineModel: ObservableObject {
             apply()
         }
         checkProcess()
+        checkGuard()
+    }
+
+    /// Says so if extra protection has stopped working, rather than letting the user find out from a sleeping Mac.
+    private func checkGuard() {
+        guard guardFlag, guardState == .running, Date().timeIntervalSince(guardChecked) > 60 else { return }
+        guardChecked = Date()
+        Task {
+            guard await !Lid.sleepDisabledSystemWide(), guardFlag, guardState == .running else { return }
+            guardState = .stopped
+            lidGuard = false
+            notice = Notice(symbol: "exclamationmark.triangle.fill", text: "Extra lid protection stopped working.",
+                            action: .useGuard, isWarning: true)
+            notify("Extra lid protection stopped working. Open Caffeine to turn it back on.")
+        }
     }
 
     private func checkProcess() {
@@ -243,7 +281,7 @@ final class CaffeineModel: ObservableObject {
         Task {
             let running = await processIsRunning(process)
             checkingProcess = false
-            guard !running, watchedProcess == process else { return }
+            guard running == false, watchedProcess == process else { return }
             watchedProcess = nil
             apply()
             if status.isAwake {
@@ -257,11 +295,15 @@ final class CaffeineModel: ObservableObject {
     private func finished(_ text: String) {
         notify(text)
         // Never put the Mac to sleep under someone who is using it.
-        if sleepWhenDone, Machine.secondsSinceInput > 60 { Machine.sleepNow() }
+        guard sleepWhenDone else { return }
+        let delay: TimeInterval = guardState == .running ? 5 : 0       // macOS refuses until the root script lets go
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            if self?.status == .off, Machine.secondsSinceInput > 60 { Machine.sleepNow() }
+        }
     }
 
     @objc private func willSleep() {
-        lidWatch.systemWillSleep(closed: Lid.isClosed ?? false, holding: lidHeld, now: Date())
+        lidWatch.systemWillSleep(closed: Lid.isClosed ?? false, holding: lidHeld && !Lid.isDocked, now: Date())
     }
 
     @objc private nonisolated func environmentChanged() {
@@ -285,7 +327,6 @@ final class CaffeineModel: ObservableObject {
 
     func begin(from start: Date = Date(), until end: Date?, preset: Int?) {
         userOn = true
-        triggersMuted = false
         self.preset = preset
         startDate = end == nil ? nil : start
         setEnd(end)
@@ -335,7 +376,7 @@ final class CaffeineModel: ObservableObject {
     func watchProcess(_ text: String) async -> String? {
         let query = text.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return "Type a process name or PID." }
-        guard await processIsRunning(query) else { return "Nothing called “\(query)” is running." }
+        guard await processIsRunning(query) == true else { return "Nothing called “\(query)” is running." }
         watchedProcess = query
         triggersMuted = false
         apply()
@@ -456,10 +497,10 @@ final class CaffeineModel: ObservableObject {
 
     func removeApp(_ id: String) { watchedApps.removeAll { $0 == id } }
 
-    private func runningWatchedApp() -> String? {
-        guard !watchedApps.isEmpty else { return nil }
+    private func runningWatchedApps() -> [String] {
+        guard !watchedApps.isEmpty else { return [] }
         return NSWorkspace.shared.runningApplications
-            .first { app in app.bundleIdentifier.map(watchedApps.contains) ?? false }
+            .filter { app in app.bundleIdentifier.map(watchedApps.contains) ?? false }
             .map { $0.localizedName ?? $0.bundleIdentifier ?? "an app" }
     }
 

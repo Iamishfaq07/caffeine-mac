@@ -46,6 +46,46 @@ enum Lid {
             .takeRetainedValue() as? Bool
     }
 
+    /// True while a shut MacBook is running a desk setup. There, macOS itself relies on the same kernel flag,
+    /// so clearing it would put a docked Mac to sleep.
+    static var isDocked: Bool { Machine.onAC && Machine.hasExternalDisplay }
+
+    /// Makes the kernel look at the lid again, and sleep if it's shut.
+    static func recheck() {
+        guard !isDocked else { return }
+        hold(true)
+        hold(false)
+    }
+
+    /// The kernel keeps the flag after Caffeine is gone, so a second copy of the app waits for this one to
+    /// end, however it ends, and then clears the flag. See `sitUntilExit`.
+    static func startSitter() -> Process? {
+        guard let app = Bundle.main.executableURL else { return nil }
+        let process = Process()
+        process.executableURL = app
+        process.arguments = [sitterArgument, String(getpid())]
+        do { try process.run() } catch { return nil }
+        return process
+    }
+
+    static let sitterArgument = "--release-lid-after"
+
+    static func sitUntilExit(of pid: pid_t) -> Never {
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+        func finish() {
+            // Give the root script time to let go first. A new copy of Caffeine looks after the flag itself.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                let id = Bundle.main.bundleIdentifier ?? ""
+                if NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty { recheck() }
+                exit(0)
+            }
+        }
+        source.setEventHandler(handler: finish)
+        source.resume()
+        if kill(pid, 0) != 0, errno == ESRCH { finish() }
+        dispatchMain()
+    }
+
     /// Clearing the flag with the lid shut makes the kernel sleep the Mac at once, unless an external display is in use.
     @discardableResult
     static func hold(_ on: Bool) -> Bool {
@@ -171,11 +211,13 @@ struct CPUSampler {
 
 // MARK: - Processes
 
-/// A number is a PID. Anything else is matched against running command lines.
-func processIsRunning(_ query: String) async -> Bool {
+/// A number is a PID. Anything else is matched against running command lines. nil means we couldn't look.
+func processIsRunning(_ query: String) async -> Bool? {
     if let pid = Int32(query) { return pid > 0 && (kill(pid, 0) == 0 || errno == EPERM) }
     let own = getpid()
-    return await run("/bin/ps", ["-axo", "pid=,args="]).output.split(separator: "\n").contains { line in
+    let list = await run("/bin/ps", ["-axo", "pid=,args="])
+    guard list.status == 0, !list.output.isEmpty else { return nil }
+    return list.output.split(separator: "\n").contains { line in
         let parts = line.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
         guard parts.count == 2, let pid = Int32(parts[0]), pid != own else { return false }
         return commandLine(String(parts[1]), matches: query)

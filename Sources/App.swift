@@ -9,6 +9,11 @@ import SwiftUI
 struct CaffeineMain {
     @MainActor
     static func main() {
+        let arguments = CommandLine.arguments
+        if arguments.count == 3, arguments[1] == Lid.sitterArgument, let pid = pid_t(arguments[2]) {
+            Lid.sitUntilExit(of: pid)
+        }
+
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -28,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var quitSignal: DispatchSourceSignal?
     private var pour: Timer?
     private var shownLevel: CGFloat = 0
+    private var drawnLook = ""
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -128,6 +134,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func drawIcon() {
         let on = model.status.isAwake
+        let look = "\(model.iconStyle) \(model.theme) \(model.colorIcon) \(on) \(Int(shownLevel * 60))"
+        guard look != drawnLook else { return }
+        drawnLook = look
         let tint = on && model.colorIcon ? model.theme.accentNS : nil
         if model.iconStyle == .cup {
             statusItem.button?.image = MenuCup.image(level: shownLevel, steam: on, tint: tint)

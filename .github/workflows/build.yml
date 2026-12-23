@@ -39,6 +39,15 @@ jobs:
           pkill -TERM -x Caffeine; sleep 3
           ! pgrep -x Caffeine
 
+      - name: The lid flag is released after a crash
+        run: |
+          sleep 300 & app=$!
+          Caffeine.app/Contents/MacOS/Caffeine --release-lid-after "$app" & sitter=$!
+          sleep 2; kill -0 "$sitter"
+          kill -9 "$app"; sleep 9
+          ! kill -0 "$sitter"
+          wait "$sitter"
+
       - name: Render the panel
         run: bash Tools/snapshot.sh snapshots
 
