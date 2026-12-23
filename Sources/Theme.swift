@@ -51,7 +51,7 @@ enum Theme: String, CaseIterable, Identifiable {
         case .espresso: return (Color(hex: 0xC4834A), Color(hex: 0x5A3118))
         case .cherry: return (Color(hex: 0xFF9A8F), Color(hex: 0xC2304F))
         case .blueberry: return (Color(hex: 0xA6B0FF), Color(hex: 0x4650C4))
-        case .charcoal: return (Color(hex: 0x7A8089), Color(hex: 0x25282D))
+        case .charcoal: return (Color(hex: 0xA3A9B2), Color(hex: 0x4A4F57))
         }
     }
 }
@@ -61,7 +61,7 @@ enum IconStyle: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
-    /// The cup is drawn by `MenuCup` so that it can show how much time is left.
+    /// SF Symbol name. The cup is drawn by `MenuCup` instead, so that it can show how much time is left.
     var symbol: String {
         switch self {
         case .cup: return "cup.and.saucer"

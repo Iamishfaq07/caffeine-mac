@@ -61,6 +61,7 @@ final class CaffeineModel: ObservableObject {
     private var triggersMuted = false
     private var lastTriggers: [Reason] = []
     private var lidHeld = false
+    private var screenWasHidden = false
     private enum GuardState { case stopped, starting, running }
     private var guardState = GuardState.stopped
     private var lidWatch = LidWatch()
@@ -171,8 +172,12 @@ final class CaffeineModel: ObservableObject {
         if status != next { status = next }
 
         idleSleep.set(next.isAwake)
-        displaySleep.set(next.isAwake && keepScreenOn)
+        // Nobody can see the built-in screen with the lid shut; leaving it lit only makes heat.
+        let screenHidden = lidClosed && !Machine.hasExternalDisplay
+        displaySleep.set(next.isAwake && keepScreenOn && !screenHidden)
         updateLid(hold: next.isAwake && lidMode && hasLid, closed: lidClosed)
+        if screenHidden, !screenWasHidden, lidHeld { Machine.screenOff() }
+        screenWasHidden = screenHidden
         onChange?()
     }
 

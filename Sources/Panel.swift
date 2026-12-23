@@ -135,7 +135,7 @@ private struct Hero: View {
                             .minimumScaleFactor(0.7)
                         Spacer(minLength: 4)
                         Toggle("Keep awake", isOn: Binding(get: { model.status != .off }, set: { _ in model.toggle() }))
-                            .toggleStyle(.switch)
+                            .toggleStyle(DrinkSwitch(width: 40))
                             .labelsHidden()
                     }
                     Text(model.detail)
@@ -322,9 +322,9 @@ private struct AutomaticPage: View {
             .surface()
 
             VStack(spacing: 9) {
-                SwitchRow("powerplug", "Charger is connected", $model.autoOnCharger)
-                SwitchRow("display.2", "External display is connected", $model.autoOnDisplay)
-                SwitchRow("cpu", "Mac is busy", $model.autoWhenBusy)
+                SwitchRow("powerplug", "The charger is connected", $model.autoOnCharger)
+                SwitchRow("display.2", "A display is connected", $model.autoOnDisplay)
+                SwitchRow("cpu", "Your Mac is busy", $model.autoWhenBusy)
                     .help("On after 30 seconds of real work, such as a build, a render or a coding agent. Off after 3 quiet minutes.")
             }
             .padding(9)
@@ -404,13 +404,19 @@ private struct SettingsPage: View {
                     Text("Menu bar icon").font(.system(size: 12.5))
                     Spacer()
                     Picker("Menu bar icon", selection: $model.iconStyle) {
-                        ForEach(IconStyle.allCases) { Image(systemName: $0.symbol).tag($0) }
+                        ForEach(IconStyle.allCases) { style in
+                            if style == .cup {
+                                Image(nsImage: MenuCup.image(level: 0.6, steam: true, tint: nil)).tag(style)
+                            } else {
+                                Image(systemName: style.symbol).tag(style)
+                            }
+                        }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .frame(width: 136)
                 }
-                SwitchRow(nil, "Colour the icon when awake", $model.colorIcon)
+                SwitchRow(nil, "Color the icon when awake", $model.colorIcon)
                 SwitchRow(nil, "Time left in the menu bar", $model.showCountdown)
             }
             .padding(10)
@@ -435,8 +441,8 @@ private struct SettingsPage: View {
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                SwitchRow(nil, "Sleep when a timer or process ends", $model.sleepWhenDone)
-                    .help("Only if nobody has touched the Mac for a minute.")
+                SwitchRow(nil, "Sleep the Mac when finished", $model.sleepWhenDone)
+                    .help("When a timer or process ends, if nobody has touched the Mac for a minute.")
             }
             .padding(10)
             .surface()
@@ -580,7 +586,7 @@ private struct SwitchRow: View {
             if let symbol = symbol { Symbol(symbol) }
             Text(title).font(.system(size: 12.5)).lineLimit(1).accessibilityHidden(true)
             Spacer(minLength: 6)
-            Toggle(title, isOn: $isOn).toggleStyle(.switch).labelsHidden().controlSize(.mini)
+            Toggle(title, isOn: $isOn).toggleStyle(DrinkSwitch(width: 32)).labelsHidden()
         }
     }
 }
@@ -610,6 +616,31 @@ private struct FooterButton: View {
         .buttonStyle(.press)
         .help(label)
         .accessibilityLabel(label)
+    }
+}
+
+/// A switch in the drink's colour. The system one turns grey whenever the panel isn't the key window.
+private struct DrinkSwitch: ToggleStyle {
+    let width: CGFloat
+    @Environment(\.theme) private var theme
+
+    func makeBody(configuration: Configuration) -> some View {
+        let height = (width * 0.58).rounded()
+        Button { configuration.isOn.toggle() } label: {
+            Capsule()
+                .fill(configuration.isOn ? theme.accent : Color.primary.opacity(0.18))
+                .frame(width: width, height: height)
+                .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                    Circle()
+                        .fill(configuration.isOn ? theme.onAccent : .white)
+                        .shadow(color: .black.opacity(0.2), radius: 1, y: 0.5)
+                        .padding(2.5)
+                }
+                .animation(.spring(response: 0.25, dampingFraction: 0.9), value: configuration.isOn)
+                .contentShape(Rectangle().inset(by: -4))
+        }
+        .buttonStyle(.press)
+        .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
     }
 }
 
