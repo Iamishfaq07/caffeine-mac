@@ -133,6 +133,7 @@ private struct Hero: View {
                             .monospacedDigit()
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
+                            .transaction { $0.animation = nil }      // swap words, never ghost one over another
                         Spacer(minLength: 4)
                         Toggle("Keep awake", isOn: Binding(get: { model.status != .off }, set: { _ in model.toggle() }))
                             .toggleStyle(DrinkSwitch(width: 40))
@@ -143,6 +144,7 @@ private struct Hero: View {
                         .foregroundColor(.secondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
+                        .transaction { $0.animation = nil }
                     if hasTimer {
                         HStack(spacing: 5) {
                             ForEach([15, 60], id: \.self) { minutes in
