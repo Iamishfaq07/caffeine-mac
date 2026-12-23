@@ -8,6 +8,7 @@ import SwiftUI
 @MainActor
 struct Snapshot {
     static let folder = URL(fileURLWithPath: CommandLine.arguments[1])
+    static var suites: [String] = []
 
     static func main() {
         NSApplication.shared.setActivationPolicy(.accessory)
@@ -30,11 +31,17 @@ struct Snapshot {
         save(icons, false, "menubar-light")
         save(icons, true, "menubar-dark")
         film()
+
+        // Leave the Mac as we found it: the models above really did hold the lid flag.
+        Lid.recheck()
+        for suite in suites { UserDefaults.standard.removePersistentDomain(forName: suite) }
         exit(0)
     }
 
     static func model(_ theme: Theme = .matcha, setUp: (CaffeineModel) -> Void = { _ in }) -> CaffeineModel {
-        let model = CaffeineModel(defaults: UserDefaults(suiteName: "snapshot-\(UUID().uuidString)")!,
+        let suite = "snapshot-\(UUID().uuidString)"
+        suites.append(suite)
+        let model = CaffeineModel(defaults: UserDefaults(suiteName: suite)!,
                                   readBattery: { Battery(percent: 76, charging: false) })
         model.theme = theme
         setUp(model)

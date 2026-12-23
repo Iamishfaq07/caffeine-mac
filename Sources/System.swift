@@ -60,7 +60,8 @@ enum Lid {
     /// The kernel keeps the flag after Caffeine is gone, so a second copy of the app waits for this one to
     /// end, however it ends, and then clears the flag. See `sitUntilExit`.
     static func startSitter() -> Process? {
-        guard let app = Bundle.main.executableURL else { return nil }
+        // Only the app understands `sitterArgument`; Tools/Snapshot.swift shares this code but has no bundle.
+        guard Bundle.main.bundleIdentifier != nil, let app = Bundle.main.executableURL else { return nil }
         let process = Process()
         process.executableURL = app
         process.arguments = [sitterArgument, String(getpid())]
