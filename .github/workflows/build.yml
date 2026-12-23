@@ -63,9 +63,3 @@ jobs:
         with:
           name: snapshots
           path: snapshots
-
-      - name: TEMP print snapshots
-        if: always()
-        run: |
-          cd snapshots && tar czf ../s.tgz . && cd ..
-          echo "BEGIN64"; base64 -i s.tgz | fold -w 4000; echo "END64"
