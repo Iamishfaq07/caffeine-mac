@@ -18,7 +18,7 @@ struct Snapshot {
             let mode = dark ? "dark" : "light"
             save(PanelView(model: model()), dark, "off-\(mode)")
             save(PanelView(model: model(intelligence: pretend, setUp: timer)), dark, "timer-\(mode)")
-            save(PanelView(model: model { $0.autoOnCharger = true; $0.addApp("com.apple.finder") }, page: .automatic), dark, "automatic-\(mode)")
+            save(PanelView(model: model(setUp: { $0.autoOnCharger = true; $0.addApp("com.apple.finder") }), page: .automatic), dark, "automatic-\(mode)")
             save(PanelView(model: model(), page: .settings), dark, "settings-\(mode)")
         }
         for dark in [false, true] {
@@ -65,7 +65,7 @@ struct Snapshot {
             save(PanelView(model: watching, page: .automatic), dark, "window-\(mode)")
             watching.turnOff()
 
-            let offered = model(intelligence: pretend) { $0.offer(Job(pid: 1, name: "ffmpeg", isApp: false, cores: 4)) }
+            let offered = model(intelligence: pretend, setUp: { $0.offer(Job(pid: 1, name: "ffmpeg", isApp: false, cores: 4)) })
             save(PanelView(model: offered), dark, "offer-\(mode)")
         }
         checkIntelligence()
