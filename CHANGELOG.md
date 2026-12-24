@@ -1,3 +1,9 @@
+## Caffeine v2.1.1
+
+- Signed and notarized by Apple, so macOS no longer blocks Caffeine the first time you open it.
+
+**Install:** double-click `Caffeine.dmg` and drag Caffeine onto Applications. To update, quit Caffeine first.
+
 ## Caffeine v2.1.0
 
 **Easier to install**

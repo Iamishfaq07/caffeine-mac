@@ -38,6 +38,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Publishing from a Mac creates the tag, which starts this workflow too.
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "$TAG is already released"; exit 0; fi
           # Only this version's section of the changelog
           awk -v v="## Caffeine $TAG" '/^## /{on = ($0 == v)} on' CHANGELOG.md > notes.md
           [ -s notes.md ] || { echo "CHANGELOG.md has no section '## Caffeine $TAG'"; exit 1; }
