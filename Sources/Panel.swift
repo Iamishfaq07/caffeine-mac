@@ -46,6 +46,7 @@ private struct MainPage: View {
 
     var body: some View {
         VStack(spacing: 10) {
+            AskBar(model: model)
             Hero(model: model)
             if let notice = model.notice { NoticeBar(notice: notice, model: model) }
             DurationBar(model: model)
@@ -185,12 +186,87 @@ private struct Hero: View {
     }
 }
 
-private struct DurationBar: View {
+/// Where you say what you want, or ask why. Without Apple Intelligence it still takes times.
+private struct AskBar: View {
     @ObservedObject var model: CaffeineModel
-    @State private var typing = false
-    @State private var text = ""
     @State private var problem: String?
     @FocusState private var focused: Bool
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Image(systemName: model.hasIntelligence ? "sparkles" : "pencil")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(theme.accent)
+                    .accessibilityHidden(true)
+                TextField("What you need", text: $model.asking,
+                          prompt: Text(model.hasIntelligence ? "Tell \(appName) what you need" : "45, 5pm or “till 6, lid closed”").foregroundColor(.secondary))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .focused($focused)
+                    .onSubmit(submit)
+                    .onChange(of: model.asking) { _ in
+                        problem = nil
+                        model.cancelPlan()
+                    }
+                if model.thinking {
+                    ProgressView().controlSize(.small)
+                } else if !model.asking.isEmpty, model.plan == nil, model.reply == nil {
+                    Button(action: submit) { Image(systemName: "arrow.up.circle.fill").font(.system(size: 16)) }
+                        .buttonStyle(.press)
+                        .foregroundColor(theme.accent)
+                        .accessibilityLabel("Go")
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 34)
+            .surface()
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(theme.accent.opacity(focused ? 0.7 : 0.3)))
+
+            if let plan = model.plan {
+                PlanCard(plan: plan, cancel: model.cancelPlan, start: startPlan).transition(.opacity)
+            } else if let reply = model.reply {
+                ReplyCard(text: reply) { model.asking = ""; model.cancelPlan() }.transition(.opacity)
+            } else if let problem = problem {
+                Text(problem)
+                    .font(.system(size: 11))
+                    .foregroundColor(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 2)
+            } else if model.hasIntelligence, model.asking.isEmpty {
+                Text(Edition.isStore ? "“till 6, screen off” or “how long is left?”" : "“until my build ends, 6pm at the latest”")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .padding(.horizontal, 2)
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: model.plan)
+        .animation(.easeOut(duration: 0.18), value: model.reply)
+    }
+
+    private func startPlan() {
+        Task {
+            problem = await model.startPlan()
+            if problem == nil { model.asking = "" }
+        }
+    }
+
+    private func submit() {
+        if model.plan != nil { startPlan(); return }        // Return a second time says yes
+        problem = nil
+        let asked = model.asking
+        Task {
+            let answer = await model.submit(asked)
+            guard model.asking == asked else { return }       // they kept typing, so this answer is stale
+            problem = answer
+            if problem == nil, model.plan == nil, model.reply == nil { model.asking = "" }
+        }
+    }
+}
+
+private struct DurationBar: View {
+    @ObservedObject var model: CaffeineModel
     @Namespace private var selection
     @Environment(\.theme) private var theme
 
@@ -198,71 +274,21 @@ private struct DurationBar: View {
         [("15m", 15), ("30m", 30), ("1h", 60), ("2h", 120), ("4h", 240), ("8h", 480), ("∞", 0)]
 
     var body: some View {
-        VStack(spacing: 7) {
-            HStack(spacing: 0) {
-                ForEach(presets, id: \.minutes) { preset in
-                    segment(selected: model.userOn && model.preset == preset.minutes) {
-                        Text(preset.title)
-                    } action: {
-                        typing = false
-                        model.turnOn(minutes: preset.minutes)
-                    }
+        HStack(spacing: 0) {
+            ForEach(presets, id: \.minutes) { preset in
+                segment(preset.title, selected: model.userOn && model.preset == preset.minutes) { model.turnOn(minutes: preset.minutes) }
                     .accessibilityLabel(preset.minutes == 0 ? "Keep awake with no end" : "Keep awake for \(preset.title)")
-                }
-                segment(selected: typing || (model.userOn && model.preset == nil)) {
-                    Image(systemName: model.hasIntelligence ? "sparkles" : "pencil")
-                } action: {
-                    typing = !(typing || model.plan != nil)
-                    problem = nil
-                    model.cancelPlan()
-                    focused = typing
-                }
-                .accessibilityLabel(hint)
-                .help(hint)
-            }
-            .padding(3)
-            .surface()
-            .animation(.spring(response: 0.3, dampingFraction: 1), value: model.preset)
-            .animation(.spring(response: 0.3, dampingFraction: 1), value: model.userOn)
-
-            if typing {
-                HStack(spacing: 6) {
-                    TextField(model.hasIntelligence ? "5pm, or “until my build ends”" : "45, 5pm or “till 6, lid closed”", text: $text)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($focused)
-                        .onSubmit(submit)
-                        .onChange(of: text) { _ in
-                            problem = nil
-                            model.cancelPlan()
-                        }
-                    if model.thinking {
-                        ProgressView().controlSize(.small).frame(width: 44)
-                    } else if model.plan == nil {
-                        Button("Start", action: submit)
-                    }
-                }
-                .transition(.opacity)
-            }
-            if let plan = model.plan {
-                PlanCard(plan: plan, cancel: model.cancelPlan, start: startPlan).transition(.opacity)
-            }
-            if let problem = problem {
-                Text(problem)
-                    .font(.system(size: 11))
-                    .foregroundColor(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .animation(.easeOut(duration: 0.18), value: typing)
-        .animation(.easeOut(duration: 0.18), value: model.plan)
+        .padding(3)
+        .surface()
+        .animation(.spring(response: 0.3, dampingFraction: 1), value: model.preset)
+        .animation(.spring(response: 0.3, dampingFraction: 1), value: model.userOn)
     }
 
-    private var hint: String { model.hasIntelligence ? "Say what you want, or type a time" : "Type a time" }
-
-    private func segment<Label: View>(selected: Bool, @ViewBuilder label: () -> Label, action: @escaping () -> Void) -> some View {
+    private func segment(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            label()
+            Text(title)
                 .font(.system(size: 12, weight: selected ? .semibold : .medium, design: .rounded))
                 .foregroundColor(selected ? theme.onAccent : .primary)
                 .frame(maxWidth: .infinity, minHeight: 25)
@@ -278,28 +304,25 @@ private struct DurationBar: View {
         .buttonStyle(.press)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
+}
 
-    private func startPlan() {
-        Task {
-            problem = await model.startPlan()
-            typing = problem != nil
-            if !typing { text = "" }
-        }
-    }
+/// The answer to a question.
+private struct ReplyCard: View {
+    let text: String
+    let done: () -> Void
+    @Environment(\.theme) private var theme
 
-    private func submit() {
-        if model.plan != nil { startPlan(); return }        // Return a second time says yes
-        problem = nil
-        let asked = text
-        Task {
-            let answer = await model.submit(asked)
-            guard text == asked else { return }       // they kept typing, so this answer is stale
-            problem = answer
-            if problem == nil, model.plan == nil {
-                typing = false
-                text = ""
-            }
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(text).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            Spacer(minLength: 0)
+            Button(action: done) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
+                .buttonStyle(.press)
+                .foregroundColor(.secondary)
+                .accessibilityLabel("Done")
         }
+        .padding(9)
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(theme.accent.opacity(0.13)))
     }
 }
 

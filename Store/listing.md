@@ -4,7 +4,7 @@
 |---|---|
 | Platform | macOS |
 | Name | Caffeine Cup |
-| Subtitle | Keep your Mac awake |
+| Subtitle | AI that keeps your Mac awake |
 | Bundle ID | com.iamishfaq07.caffeinecup |
 | SKU | caffeinecup |
 | Primary language | English (U.S.) |
@@ -15,6 +15,12 @@
 | App privacy | Data Not Collected |
 | Copyright | 2026 Ishfaq Ahmad Bhat |
 | Screenshots | `Store/screenshots`, 2880 x 1800 |
+
+## Promotional text
+
+```
+AI that keeps your Mac awake. Say it in your own words, and it stays on your Mac.
+```
 
 ## Keywords
 
