@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p .build
-swiftc Sources/Logic.swift Tests/main.swift -o .build/tests
+swiftc Sources/Logic.swift Sources/Plan.swift Tests/main.swift -o .build/tests
 .build/tests
 
 [ "${LID_GUARD:-0}" = 1 ] || exit 0

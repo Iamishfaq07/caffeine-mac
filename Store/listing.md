@@ -41,6 +41,11 @@ Turn on by itself while:
 • a display is connected
 • your Mac is busy, for example with a render or an export
 
+APPLE INTELLIGENCE, ON YOUR MAC ONLY
+• Say it in a sentence: "keep going till 6, but stop at 20% battery"
+• Choose a window, and stay awake until it looks finished
+• Needs macOS 26 or later, Apple silicon and Apple Intelligence turned on
+
 EASY ON YOUR BATTERY
 • Pauses at the battery level you choose
 • Pauses if your Mac gets too hot
@@ -64,4 +69,6 @@ Caffeine Cup keeps your Mac awake while the lid is open. Closing the lid still p
 Caffeine Cup is a menu bar app, so it has no Dock icon or main window. After opening it, look for the cup in the menu bar. Left-click turns it on or off. Right-click opens the panel.
 
 It keeps the Mac awake with the public IOKit function IOPMAssertionCreateWithName. No account or sign-in is needed.
+
+On Macs with Apple Intelligence, Automatic has "Until a window looks finished". It opens the system window picker (SCContentSharingPicker), takes a picture of the chosen window about once a minute with ScreenCaptureKit, and reads it with Vision and Foundation Models on the device. Pictures and text are not saved or sent.
 ```

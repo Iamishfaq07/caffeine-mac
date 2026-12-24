@@ -269,6 +269,32 @@ func processIsRunning(_ query: String) async -> Bool? {
     return processList(list.output, shows: query, ignoring: getpid())
 }
 
+/// Everything hard at work right now, busiest first. nil means we couldn't look.
+func currentJobs() async -> [Job]? {
+    let list = await run("/bin/ps", ["-axo", "pid=,ppid=,pcpu=,args="])
+    guard list.status == 0, !list.output.isEmpty else { return nil }
+    return runningJobs(list.output, ignoring: getpid())
+}
+
+/// Every app on this Mac that a person might name.
+@MainActor
+func knownApps() -> [KnownApp] {
+    var apps: [String: KnownApp] = [:]
+    let files = FileManager.default
+    let user = files.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path
+    for folder in ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", user] {
+        for item in (try? files.contentsOfDirectory(atPath: folder)) ?? [] where item.hasSuffix(".app") {
+            guard let id = Bundle(path: folder + "/" + item)?.bundleIdentifier else { continue }
+            apps[id] = KnownApp(id: id, name: String(item.dropLast(4)), running: false)
+        }
+    }
+    for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+        if let id = app.bundleIdentifier { apps[id] = KnownApp(id: id, name: app.localizedName ?? id, running: true) }
+    }
+    if let own = Bundle.main.bundleIdentifier { apps[own] = nil }
+    return apps.values.sorted { $0.id < $1.id }
+}
+
 /// Runs a tool off the main thread and returns what it printed.
 func run(_ path: String, _ arguments: [String]) async -> (status: Int32, output: String) {
     await withCheckedContinuation { continuation in

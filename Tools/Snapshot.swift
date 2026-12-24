@@ -21,6 +21,25 @@ struct Snapshot {
             save(PanelView(model: model { $0.autoOnCharger = true; $0.addApp("com.apple.finder") }, page: .automatic), dark, "automatic-\(mode)")
             save(PanelView(model: model(), page: .settings), dark, "settings-\(mode)")
         }
+        for dark in [false, true] {
+            let mode = dark ? "dark" : "light"
+            let asked = model(intelligence: pretend)
+            finish { check(await asked.submit("Keep going till 6 with the lid closed, but stop at 20% battery") == nil, "a sentence becomes a plan") }
+            check(asked.plan?.lidClosed == true && asked.plan?.batteryCutoff == 20 && asked.status == .off, "nothing starts before a yes")
+            save(PanelView(model: asked), dark, "plan-\(mode)")
+            finish { check(await asked.startPlan() == nil, "the plan starts") }
+            check(asked.lidMode && asked.batteryCutoff == 20 && asked.endDate != nil && asked.status.isAwake, "the plan does what it says")
+            asked.turnOff()
+
+            let watching = model(intelligence: pretend, window: { exportWindow(["Exporting 41%"]) }) { $0.spotJobs = true }
+            finish { check(await watching.watchWindow() == nil, "watches a window") }
+            save(PanelView(model: watching, page: .automatic), dark, "window-\(mode)")
+            watching.turnOff()
+
+            let offered = model(intelligence: pretend) { $0.offer(Job(pid: 1, name: "ffmpeg", isApp: false, cores: 4)) }
+            save(PanelView(model: offered), dark, "offer-\(mode)")
+        }
+        checkIntelligence()
         for theme in Theme.allCases { save(PanelView(model: model(theme, setUp: timer)), true, "theme-\(theme.rawValue)") }
 
         let icons = HStack(spacing: 14) {
@@ -35,14 +54,88 @@ struct Snapshot {
         // Leave the Mac as we found it: the models above really did hold the lid flag.
         Lid.recheck()
         for suite in suites { UserDefaults.standard.removePersistentDomain(forName: suite) }
-        exit(0)
+        exit(failed ? 1 : 0)
     }
 
-    static func model(_ theme: Theme = .matcha, setUp: (CaffeineModel) -> Void = { _ in }) -> CaffeineModel {
+    // MARK: Checks that need a Mac but not Apple Intelligence, which CI machines don't have
+
+    static func check(_ passed: Bool, _ what: String) {
+        print(passed ? "ok: \(what)" : "FAIL: \(what)")
+        if !passed { failed = true }
+    }
+    static var failed = false
+
+    static func finish(_ work: @escaping () async -> Void) {
+        var done = false
+        Task { await work(); done = true }
+        while !done { RunLoop.main.run(until: Date() + 0.02) }
+    }
+
+    /// Stands in for the model.
+    static let pretend = Intelligence(
+        understand: { _, _ in Picked(time: "till 6") },
+        jobThatEnds: { $0.first },
+        state: { _, words in words.contains("Done") ? .finished : .working })
+
+    /// A window that says each of these in turn, as real pictures for the real text recognition.
+    static func exportWindow(_ says: [String]) -> ChosenWindow {
+        var looks = 0
+        return ChosenWindow(name: "HandBrake", title: "", look: {
+            defer { looks += 1 }
+            return readPicture(picture(of: says[min(looks, says.count - 1)]))
+        }, isGone: { false }, letGo: {})
+    }
+
+    static func picture(of text: String) -> CGImage {
+        let context = CGContext(data: nil, width: 1200, height: 400, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        NSColor.white.setFill()
+        NSRect(x: 0, y: 0, width: 1200, height: 400).fill()
+        (text as NSString).draw(at: NSPoint(x: 80, y: 180), withAttributes: [.font: NSFont.systemFont(ofSize: 44), .foregroundColor: NSColor.black])
+        NSGraphicsContext.current = nil
+        return context.makeImage()!
+    }
+
+    static func checkIntelligence() {
+        print("Apple Intelligence here: \(Intelligence.onDevice == nil ? "no, \(Intelligence.whyNot)" : "yes")")
+        let words = readPicture(picture(of: "Exporting movie 41%"))?.text ?? "nothing"
+        check(words.contains("41%"), "reads a window: \(words)")
+        check(readPicture(picture(of: "")) == nil, "a blank window says nothing")
+
+        let export = model(intelligence: pretend, window: { exportWindow(["Exporting 41%", "Exporting 80%", "Done"]) })
+        finish { _ = await export.watchWindow() }
+        check(export.status == .awake(.window("HandBrake")), "awake while the export runs")
+        let deadline = Date() + 20
+        while export.status != .off, Date() < deadline { RunLoop.main.run(until: Date() + 0.05) }
+        check(export.status == .off && export.watchedWindow == nil, "off when the export is done")
+
+        let names = knownApps().map(\.name)
+        check(names.contains("TextEdit") && names.contains("Finder"), "finds apps (\(names.count))")
+
+        guard !Edition.isStore else { return }
+        // Started by a shell that exits, or it would count as ours.
+        finish { _ = await run("/bin/bash", ["-c", "/usr/bin/yes >/dev/null 2>&1 & sleep 3"]) }
+        var job: Job?
+        finish { job = await currentJobs()?.first { $0.name == "yes" } }
+        check((job?.cores ?? 0) > 0.3, "sees a busy job: \(String(describing: job))")
+        guard let job = job else { return }
+        var watch = JobWatch(job), over = true
+        finish { over = watch.isOver(await currentJobs() ?? [], at: Date()) }
+        check(!over, "the job is still running")
+        kill(job.pid, SIGKILL)
+        usleep(300_000)
+        finish { over = watch.isOver(await currentJobs() ?? [job], at: Date()) }
+        check(over, "the job is over once it ends")
+    }
+
+    static func model(_ theme: Theme = .matcha, intelligence: Intelligence? = nil,
+                      window: @escaping () async throws -> ChosenWindow? = { nil }, setUp: (CaffeineModel) -> Void = { _ in }) -> CaffeineModel {
         let suite = "snapshot-\(UUID().uuidString)"
         suites.append(suite)
         let model = CaffeineModel(defaults: UserDefaults(suiteName: suite)!,
-                                  readBattery: { Battery(percent: 76, charging: false) })
+                                  readBattery: { Battery(percent: 76, charging: false) },
+                                  intelligence: { intelligence }, pickWindow: window, lookInterval: 0.2)
         model.theme = theme
         setUp(model)
         model.panelVisible = true

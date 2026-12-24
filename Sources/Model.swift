@@ -8,7 +8,16 @@ import UserNotifications
 struct AppEntry: Identifiable { let id: String; let name: String; let icon: NSImage?; let running: Bool }
 
 struct Notice: Equatable {
-    enum Action { case restoreSleep, useGuard }
+    enum Action {
+        case restoreSleep, useGuard, waitForJob
+        var title: String {
+            switch self {
+            case .restoreSleep: return "Restore"
+            case .useGuard: return "Turn on"
+            case .waitForJob: return "Stay awake"
+            }
+        }
+    }
     var symbol: String
     var text: String
     var action: Action?
@@ -28,6 +37,12 @@ final class CaffeineModel: ObservableObject {
     @Published private(set) var endDate: Date?
     @Published private(set) var preset: Int?              // minutes; 0 = no end
     @Published private(set) var watchedProcess: String?
+    @Published private(set) var watchedJob: JobWatch?
+    @Published private(set) var watchedWindow: String?
+    @Published private(set) var windowNews = ""           // what the last look at that window said
+    @Published private(set) var hasIntelligence = false
+    @Published private(set) var plan: Plan?               // what a typed sentence means, waiting for a yes
+    @Published private(set) var thinking = false
     @Published private(set) var battery: Battery?
     @Published private(set) var onAC = true
     @Published private(set) var hasLid = !Edition.isStore
@@ -43,6 +58,7 @@ final class CaffeineModel: ObservableObject {
     @Published var autoOnCharger: Bool { didSet { save("autoOnCharger", autoOnCharger) } }
     @Published var autoOnDisplay: Bool { didSet { save("autoOnDisplay", autoOnDisplay) } }
     @Published var autoWhenBusy: Bool { didSet { save("autoWhenBusy", autoWhenBusy) } }
+    @Published var spotJobs: Bool { didSet { save("spotJobs", spotJobs) } }
     @Published private(set) var watchedApps: [String] { didSet { save("watchedApps", watchedApps) } }
     @Published var sleepWhenDone: Bool { didSet { save("sleepWhenDone", sleepWhenDone) } }
     @Published var clickToToggle: Bool { didSet { save("clickToToggle", clickToToggle) } }
@@ -54,6 +70,9 @@ final class CaffeineModel: ObservableObject {
 
     private let defaults: UserDefaults
     private let readBattery: () -> Battery?
+    private let intelligence: () -> Intelligence?
+    private let pickWindow: () async throws -> ChosenWindow?
+    private let lookInterval: Double
     private let idleSleep = PowerAssertion(kIOPMAssertionTypePreventUserIdleSystemSleep)
     private let displaySleep = PowerAssertion(kIOPMAssertionTypePreventUserIdleDisplaySleep)
     private let systemSleep = PowerAssertion(kIOPMAssertionTypePreventSystemSleep)   // helps with the lid shut on AC power
@@ -73,13 +92,24 @@ final class CaffeineModel: ObservableObject {
     private var cpu = CPUSampler()
     private var pauseNotified = false
     private var checkingProcess = false
+    private var windowTask: Task<Void, Never>?
+    private var workMeter = BusyMeter()
+    private var offeredJob: Job?
+    private var judgedJobs = Set<String>()       // already offered, or not the kind that ends
+    private var nextSpot = Date.distantPast
+    private var planRequest = 0
     private var tickTimer: Timer?
     private var endTimer: Timer?
     private var powerSource: CFRunLoopSource?
 
-    init(defaults: UserDefaults = .standard, readBattery: @escaping () -> Battery? = { Machine.battery }) {
+    init(defaults: UserDefaults = .standard, readBattery: @escaping () -> Battery? = { Machine.battery },
+         intelligence: @escaping () -> Intelligence? = { .onDevice },
+         pickWindow: @escaping () async throws -> ChosenWindow? = { try await chooseWindow() }, lookInterval: Double = 60) {
         self.defaults = defaults
         self.readBattery = readBattery
+        self.intelligence = intelligence
+        self.pickWindow = pickWindow
+        self.lookInterval = lookInterval
         func flag(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
         lidMode = flag("lidClosedMode", false)
         keepScreenOn = flag("keepScreenOn", true)
@@ -89,6 +119,7 @@ final class CaffeineModel: ObservableObject {
         autoOnCharger = flag("autoOnCharger", false)
         autoOnDisplay = flag("autoOnDisplay", false)
         autoWhenBusy = flag("autoWhenBusy", false)
+        spotJobs = flag("spotJobs", false)
         watchedApps = defaults.stringArray(forKey: "watchedApps") ?? []
         sleepWhenDone = flag("sleepWhenDone", false)
         clickToToggle = flag("clickToToggle", true)
@@ -97,6 +128,7 @@ final class CaffeineModel: ObservableObject {
         colorIcon = flag("colorIcon", true)
         iconStyle = defaults.string(forKey: "iconStyle").flatMap(IconStyle.init) ?? .cup
         theme = defaults.string(forKey: "theme").flatMap(Theme.init) ?? .matcha
+        hasIntelligence = intelligence() != nil
     }
 
     private func save(_ key: String, _ value: Any) {
@@ -149,6 +181,7 @@ final class CaffeineModel: ObservableObject {
     }
 
     func shutdown() {
+        windowTask?.cancel()
         for assertion in [idleSleep, displaySleep, systemSleep] { assertion.set(false) }
         Lid.setGuardFlag(false)          // the root script sees this, or our exit, and restores normal sleep
         if releasePending { releaseLid() }
@@ -156,7 +189,9 @@ final class CaffeineModel: ObservableObject {
 
     func panelOpened() {
         panelVisible = true
+        hasIntelligence = intelligence() != nil       // it can be turned on or off in System Settings
         apply()
+        dropStaleOffer()
         checkForStuckSleep()
     }
 
@@ -193,6 +228,8 @@ final class CaffeineModel: ObservableObject {
     private func currentTriggers() -> [Reason] {
         var result: [Reason] = []
         if let process = watchedProcess { result.append(.process(process)) }
+        if let job = watchedJob?.job { result.append(job.isApp ? .work(job.name) : .process(job.name)) }
+        if let window = watchedWindow { result.append(.window(window)) }
         result += runningWatchedApps().map(Reason.app)
         if autoOnDisplay, Machine.hasExternalDisplay { result.append(.display) }
         if autoOnCharger, Machine.onAC { result.append(.charger) }
@@ -247,11 +284,14 @@ final class CaffeineModel: ObservableObject {
     }
 
     @objc private func tick() {
+        let spotting = spotJobs && hasIntelligence && !Edition.isStore
+        let cores = autoWhenBusy || spotting ? cpu.coresInUse() : 0
         if autoWhenBusy {
-            busyMeter.add(cores: cpu.coresInUse(), at: Date())
+            busyMeter.add(cores: cores, at: Date())
         } else if busyMeter.isBusy {
             busyMeter = BusyMeter()
         }
+        if spotting { workMeter.add(cores: cores, at: Date()) } else { workMeter = BusyMeter() }
         if userOn, let end = endDate, Date() >= end {
             clearTimer()
             userOn = false
@@ -261,6 +301,8 @@ final class CaffeineModel: ObservableObject {
             apply()
         }
         checkProcess()
+        checkJob()
+        if spotting { spotJob() }
         checkGuard()
     }
 
@@ -286,13 +328,26 @@ final class CaffeineModel: ObservableObject {
             checkingProcess = false
             guard running == false, watchedProcess == process else { return }
             watchedProcess = nil
-            apply()
-            if status.isAwake {
-                notify("“\(process)” finished.")
-            } else {
-                finished("“\(process)” finished. Your Mac can sleep again.")
-            }
+            waitIsOver("“\(process)” finished.")
         }
+    }
+
+    private func checkJob() {
+        guard let watch = watchedJob, !checkingProcess else { return }
+        checkingProcess = true
+        Task {
+            let jobs = await currentJobs()
+            checkingProcess = false
+            guard let jobs = jobs, var latest = watchedJob, latest.job == watch.job else { return }
+            let over = latest.isOver(jobs, at: Date())
+            watchedJob = over ? nil : latest
+            if over { waitIsOver("“\(latest.job.name)” finished.") }
+        }
+    }
+
+    private func waitIsOver(_ text: String) {
+        apply()
+        if status.isAwake { notify(text) } else { finished(text + " Your Mac can sleep again.") }
     }
 
     private func finished(_ text: String) {
@@ -347,7 +402,9 @@ final class CaffeineModel: ObservableObject {
         clearTimer()
         userOn = false
         watchedProcess = nil
+        watchedJob = nil
         triggersMuted = true         // stay off until a new trigger appears
+        stopWatchingWindow()
         lastTriggers = currentTriggers()
         apply()
     }
@@ -381,14 +438,209 @@ final class CaffeineModel: ObservableObject {
         guard !query.isEmpty else { return "Type a process name or PID." }
         guard await processIsRunning(query) == true else { return "Nothing called “\(query)” is running." }
         watchedProcess = query
+        watchedJob = nil
         triggersMuted = false
         apply()
         return nil
     }
 
+    /// Whatever Caffeine is waiting for that isn't a window.
     func stopWatchingProcess() {
         watchedProcess = nil
+        watchedJob = nil
         apply()
+    }
+
+    func wait(for job: Job) {
+        endTimerForWait()
+        watchedProcess = nil
+        watchedJob = JobWatch(job)
+        apply()
+    }
+
+    /// A timer, or no end at all, would keep the Mac awake after the wait is over.
+    private func endTimerForWait() {
+        clearTimer()
+        userOn = false
+        triggersMuted = false
+    }
+
+    // MARK: Say what you want
+
+    /// Takes a time or a sentence. Times start right away, and sentences become `plan`. Returns what went wrong, or nil.
+    func submit(_ text: String) async -> String? {
+        plan = nil
+        if startCustom(text) { return nil }
+        let sentence = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
+        guard !sentence.isEmpty else { return "Try 45, 2 hours, 17:30 or “until 6pm”." }
+
+        planRequest += 1
+        let request = planRequest
+        thinking = true
+        defer { if request == planRequest { thinking = false } }
+        let jobs = Edition.isStore ? [] : Array((await currentJobs() ?? []).filter { $0.cores >= 0.05 }.prefix(12))
+        var picked = Picked()        // without the model, times and the lid still work
+        if let model = intelligence() {
+            let names = jobs.map(\.name)
+            picked = (try? await within(30) { try await model.understand(sentence, names) }) ?? Picked()
+        }
+        guard request == planRequest else { return nil }       // they typed something else meanwhile
+        do {
+            plan = try Plan(picked, sentence: sentence, jobs: jobs, apps: knownApps(), hasLid: hasLid, seesProcesses: !Edition.isStore)
+            return nil
+        } catch {
+            return (error as? Unclear)?.text ?? "I couldn't work that out."
+        }
+    }
+
+    func cancelPlan() {
+        planRequest += 1
+        thinking = false
+        plan = nil
+    }
+
+    /// Returns what went wrong, or nil.
+    func startPlan() async -> String? {
+        guard let plan = plan else { return nil }
+        self.plan = nil
+        switch plan.wait {
+        case .job(let job): wait(for: job)
+        case .process(let name):
+            if let problem = await watchProcess(name) { return problem }
+            endTimerForWait()
+        case .window:
+            if let problem = await watchWindow() { return problem }
+            guard watchedWindow != nil else { return nil }
+        case .app(let app): endTimerForWait(); addApp(app.id)
+        case .charger: endTimerForWait(); autoOnCharger = true
+        case .display: endTimerForWait(); autoOnDisplay = true
+        case .busy: endTimerForWait(); autoWhenBusy = true
+        case nil: turnOn(until: plan.end)
+        }
+        if plan.lidClosed { lidMode = true }
+        if let on = plan.screenOn { keepScreenOn = on }
+        if let percent = plan.batteryCutoff { batteryCutoff = percent }
+        apply()
+        return nil
+    }
+
+    // MARK: Spot long jobs
+
+    private func spotJob() {
+        guard status == .off, workMeter.isBusy, Date() >= nextSpot, let model = intelligence() else { return }
+        nextSpot = Date() + 120
+        Task {
+            func key(_ job: Job) -> String { "\(job.pid) \(job.name)" }
+            let jobs = (await currentJobs() ?? []).filter { $0.cores >= 0.8 && !judgedJobs.contains(key($0)) }
+            guard !jobs.isEmpty else { return }
+            let names = jobs.map(\.name)
+            guard let answer = try? await within(30, { [try await model.jobThatEnds(names)] }) else { return }      // ask again later
+            guard let job = jobs.first(where: { $0.name == answer[0] }) else {
+                judgedJobs.formUnion(jobs.map(key))
+                return
+            }
+            judgedJobs.insert(key(job))
+            guard status == .off else { return }
+            offer(job)
+        }
+    }
+
+    func offer(_ job: Job) {
+        offeredJob = job
+        let text = "\(job.name) is still working. Stay awake until it finishes?"
+        notice = Notice(symbol: "sparkles", text: text, action: .waitForJob)
+        notify(text, category: Self.jobCategory)
+    }
+
+    nonisolated static let jobCategory = "job"
+
+    private func dropStaleOffer() {
+        guard notice?.action == .waitForJob, let job = offeredJob else { return }
+        Task {
+            guard let jobs = await currentJobs(), notice?.action == .waitForJob, offeredJob == job else { return }
+            var watch = JobWatch(job)
+            if watch.isOver(jobs, at: Date()) { notice = nil; offeredJob = nil }
+        }
+    }
+
+    // MARK: Watch a window
+
+    /// Lets the user pick a window and stays awake until it looks finished. Returns what went wrong, or nil.
+    func watchWindow() async -> String? {
+        guard intelligence() != nil else { return "This needs Apple Intelligence." }
+        do {
+            guard let window = try await pickWindow() else { return nil }
+            guard let first = await window.look() else {
+                window.letGo()
+                let problem = "\(appName) couldn't see anything in “\(window.name)”. If it isn't empty, allow \(appName) in "
+                    + "System Settings > Privacy & Security > Screen & System Audio Recording."
+                if !panelVisible { notify(problem) }        // the panel closes when the picker opens
+                return problem
+            }
+            stopWatchingWindow()
+            endTimerForWait()
+            watchedWindow = window.name
+            windowNews = "Looking"
+            apply()
+            notify("Awake until “\(window.name)” looks finished.")
+            windowTask = Task { [weak self, lookInterval] in
+                defer { window.letGo() }
+                var watch = WindowWatch(now: Date())
+                var look: Look? = first
+                while !Task.isCancelled {
+                    var step: WindowWatch.Step
+                    if let look = look {
+                        step = watch.saw(look, at: Date())
+                        if step == .ask {
+                            let model = self?.intelligence()
+                            let title = [window.name, window.title].filter { !$0.isEmpty }.joined(separator: ", ")
+                            let answer = try? await within(60) { try await model?.state(title, shortened(look.text)) }
+                            guard !Task.isCancelled else { return }
+                            step = watch.heard(answer)
+                            self?.tellNews(answer)
+                        }
+                    } else {
+                        step = watch.missed(at: Date(), gone: window.isGone())
+                    }
+                    if case .done(let ending) = step { self?.windowEnded(ending); return }
+                    try? await Task.sleep(nanoseconds: UInt64(lookInterval * 1_000_000_000))
+                    guard !Task.isCancelled else { return }
+                    look = await window.look()
+                }
+            }
+            return nil
+        } catch {
+            return "macOS couldn't open its window picker."
+        }
+    }
+
+    private func tellNews(_ answer: WindowWatch.Answer?) {
+        let time = Date().formatted(date: .omitted, time: .shortened)
+        switch answer {
+        case .working: windowNews = "Still working at \(time)"
+        case .finished: windowNews = "Looks finished. Checking once more"
+        case .unclear, nil: windowNews = "Can't tell yet. It ends when nothing changes for 20 minutes"
+        }
+    }
+
+    func stopWatchingWindow() {
+        windowTask?.cancel()
+        windowTask = nil
+        guard watchedWindow != nil else { return }
+        watchedWindow = nil
+        apply()
+    }
+
+    private func windowEnded(_ ending: WindowWatch.Ending) {
+        guard let name = watchedWindow else { return }
+        windowTask = nil
+        watchedWindow = nil
+        switch ending {
+        case .finished: waitIsOver("“\(name)” looks finished.")
+        case .still: waitIsOver("Nothing has changed in “\(name)” for a while.")
+        case .closed: waitIsOver("“\(name)” was closed.")
+        case .tooLong: waitIsOver("Stopped watching “\(name)” after 12 hours.")
+        }
     }
 
     func perform(_ command: Command) {
@@ -411,6 +663,10 @@ final class CaffeineModel: ObservableObject {
         case .useGuard:
             notice = nil
             setLidGuard(true)
+        case .waitForJob:
+            notice = nil
+            if let job = offeredJob { wait(for: job) }
+            offeredJob = nil
         }
     }
 
@@ -549,6 +805,8 @@ final class CaffeineModel: ObservableObject {
             case .timer(let end): return "Until \(end.formatted(date: .omitted, time: .shortened))"
             case .indefinite: return "Until you turn it off"
             case .process(let name): return "While “\(name)” runs"
+            case .work(let name): return "Until \(name) goes quiet"
+            case .window(let name): return "Until “\(name)” looks finished"
             case .app(let name): return "While \(name) is open"
             case .charger: return "While the charger is connected"
             case .display: return "While a display is connected"
@@ -565,7 +823,7 @@ final class CaffeineModel: ObservableObject {
 
     var automaticSummary: String {
         var parts: [String] = []
-        if let process = watchedProcess { parts.append(process) }
+        if let waiting = watchedProcess ?? watchedJob?.job.name ?? watchedWindow { parts.append(waiting) }
         if !watchedApps.isEmpty { parts.append(watchedApps.count == 1 ? "1 app" : "\(watchedApps.count) apps") }
         if autoOnCharger { parts.append("charger") }
         if autoOnDisplay { parts.append("display") }
@@ -594,11 +852,12 @@ final class CaffeineModel: ObservableObject {
         pauseNotified = true
     }
 
-    func notify(_ text: String) {
+    func notify(_ text: String, category: String = "") {
         guard notificationsOn else { return }
         let content = UNMutableNotificationContent()
         content.title = appName
         content.body = text
+        content.categoryIdentifier = category
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 }

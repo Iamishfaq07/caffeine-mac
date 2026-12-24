@@ -122,6 +122,170 @@ expect(command("caffeine://off") == .off && command("caffeine://toggle") == .tog
 expect(command("caffeine://watch?process=nmap") == .watch("nmap"), "watch")
 expect(command("https://on") == nil && command("caffeine://rm") == nil, "unknown links")
 
+// Spoken times. Noon is 12:00 on Wednesday 23 December 2026.
+func spoken(_ text: String) -> Double? { spokenEnd(text, now: noon, calendar: utc).map { $0.timeIntervalSince(noon) / 60 } }
+let spokenTimes: [(String, Double)] = [("till 6", 360.0), ("until 6pm", 360), ("until 6 p.m.", 360), ("until 6:30", 390), ("until 6 in the evening", 360),
+                     ("until 6 tomorrow morning", 1080), ("until 9 tomorrow", 1260), ("until tomorrow at 9", 1260),
+                     ("until tomorrow at 5", 1740), ("until friday at 5pm", 3180), ("until Friday at 5", 3180),
+                     ("until 18:15", 375), ("until midnight", 720), ("until noon", 1440), ("until 12 tonight", 720), ("until 9 tonight", 540),
+                     ("until half past four", 270), ("until quarter to five", 285), ("until quarter past 3", 195), ("until 5 o'clock", 300),
+                     ("until five o’clock", 300), ("by about 7", 420), ("until 11", 660), ("until 4.30pm", 270),
+                     ("for 2 hours", 120), ("for two hours", 120), ("for an hour", 60), ("for the next hour", 60), ("for half an hour", 30),
+                     ("for an hour and a half", 90), ("two and a half hours", 150), ("for 1 hour 30 minutes", 90), ("1h30m", 90),
+                     ("for forty-five minutes", 45), ("a couple of hours", 120), ("for 90 more minutes", 90), ("3 quarters of nothing for 5 min", 5),
+                     ("for three quarters of an hour", 45), ("for a day", 1440), ("until 6 but stop at 20% battery", 360),
+                     ("the call is at 14:00", 120)]
+for (text, want) in spokenTimes {
+    expect(spoken(text) == want, "\"\(text)\" should be \(want) minutes, got \(String(describing: spoken(text)))")
+}
+for bad in ["until my build finishes", "stop at 20% battery", "until 20 percent", "until friday", "for 9 days", "until 25", "until 13pm", "", "until 6:75",
+            "iPhone 15 backup", "for 0 minutes", "until 3 files are left"] {
+    expect(spoken(bad) == nil, "\"\(bad)\" has no time, got \(String(describing: spoken(bad)))")
+}
+
+// Jobs
+let processes = """
+    1     0   0.0 /sbin/launchd
+   90     1  35.0 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon
+   95     1  80.0 /usr/libexec/mds_stores
+  100     1   2.0 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
+  101   100   0.0 login -pf someone
+  102   101   0.1 -zsh
+  200   102   1.0 swift build -c release
+  201   200  98.0 /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-frontend -c a.swift
+  202   200  97.5 /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-frontend -c b.swift
+  300   102  60.0 /opt/homebrew/Cellar/python@3.12/3.12.4/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python -u /Users/me/train.py --epochs 3
+  310   102  12,5 node /opt/homebrew/bin/npm run dev
+  320   102  40.0 bash /Users/me/bin/backup.sh
+  321   320  10.0 rsync -a a b
+  330   102   5.0 /Applications/Xcode 26.app/Contents/Developer/usr/bin/xcodebuild -scheme App
+  400     1  20.0 /Applications/Final Cut Pro.app/Contents/MacOS/Final Cut Pro
+  401   400 150.0 /Applications/Final Cut Pro.app/Contents/PlugIns/Render.appex/Contents/MacOS/Render
+  402     1  10.0 /Applications/Final Cut Pro.app/Contents/XPCServices/Share.xpc/Contents/MacOS/Share
+  500     1   1.0 /Applications/Caffeine.app/Contents/MacOS/Caffeine
+  501   500  90.0 /bin/ps -axo pid=
+  600   102   3.0 claude
+  601   600   0.0 /bin/zsh -c cargo test --workspace
+  602   601  70.0 cargo test --workspace
+"""
+let jobs = runningJobs(processes, ignoring: 500)
+let jobNames = jobs.map(\.name)
+expect(Array(jobNames.prefix(2)) == ["swift build", "Final Cut Pro"], "one job per build or app, busiest first: \(jobNames)")
+expect(jobs[0].pid == 200 && !jobs[0].isApp && abs(jobs[0].cores - 1.965) < 0.001, "a build counts its compilers")
+expect(jobs[1].pid == 400 && jobs[1].isApp && abs(jobs[1].cores - 1.8) < 0.001, "an app counts its helpers")
+expect(jobNames.contains("Python train.py") && jobNames.contains("backup.sh") && jobNames.contains("xcodebuild"), "names: \(jobNames)")
+expect(jobNames.contains("node npm run") && jobNames.contains("cargo test"), "names: \(jobNames)")
+expect(!jobNames.contains { ["WindowServer", "mds_stores", "-zsh", "zsh", "claude", "Caffeine", "ps", "login", "launchd"].contains($0) }, "nothing of macOS's or ours: \(jobNames)")
+expect(runningJobs("garbage\n1 2\n", ignoring: 1).isEmpty && runningJobs("5 6 1.0 a\n6 5 1.0 b", ignoring: 1).isEmpty, "odd input is harmless")
+
+var build = JobWatch(jobs[0])
+expect(!build.isOver(jobs, at: noon), "a build that is running isn't over")
+expect(build.isOver(jobs.filter { $0.pid != 200 }, at: noon + 5), "a build is over when it ends")
+let cut = jobs[1]
+var export = JobWatch(cut)
+func quiet(_ cores: Double) -> [Job] { [Job(pid: 400, name: "Final Cut Pro", isApp: true, cores: cores)] }
+expect(!export.isOver([cut], at: noon) && !export.isOver(quiet(0.05), at: noon + 30), "an app may pause for breath")
+expect(!export.isOver(quiet(1), at: noon + 60) && !export.isOver(quiet(0), at: noon + 90), "work starts the wait again")
+expect(!export.isOver(quiet(0), at: noon + 1000), "time asleep doesn't count as quiet")
+var after = export
+for second in stride(from: 1050, through: 1150, by: 50) { expect(!after.isOver(quiet(0), at: noon + Double(second)), "not quiet for long enough") }
+expect(after.isOver(quiet(0), at: noon + 1180), "over after three quiet minutes")
+expect(export.isOver([], at: noon + 1001), "over when the app quits")
+
+// Sentences. `pick` plays the model, right or wrong.
+let apps = [KnownApp(id: "a", name: "Finder", running: true), KnownApp(id: "b", name: "Final Cut Pro", running: true),
+            KnownApp(id: "c", name: "Google Chrome", running: true), KnownApp(id: "d", name: "Keynote", running: false),
+            KnownApp(id: "e", name: "Xcode", running: true), KnownApp(id: "f", name: "Visual Studio Code", running: true)]
+func plan(_ sentence: String, _ pick: Picked = Picked(), hasLid: Bool = true, seesProcesses: Bool = true) -> Plan? {
+    try? Plan(pick, sentence: sentence, jobs: jobs, apps: apps, hasLid: hasLid, seesProcesses: seesProcesses, now: noon, calendar: utc)
+}
+func problem(_ sentence: String, _ pick: Picked = Picked(), hasLid: Bool = true, seesProcesses: Bool = true) -> String? {
+    do {
+        _ = try Plan(pick, sentence: sentence, jobs: jobs, apps: apps, hasLid: hasLid, seesProcesses: seesProcesses, now: noon, calendar: utc)
+        return nil
+    } catch { return (error as? Unclear)?.text }
+}
+var p = plan("Stay awake until my build finishes, screen off", Picked(time: "none", waitingFor: .job, name: "my build", job: "swift build", screen: "off"))
+expect(p?.wait == .job(jobs[0]) && p?.end == nil && p?.screenOn == false && p?.lidClosed == false, "my build: \(String(describing: p))")
+p = plan("Keep going till 6 with the lid closed, but stop at 20% battery", Picked(time: "6", screen: "not mentioned"))
+expect(p?.end == noon + 6 * 3600 && p?.lidClosed == true && p?.batteryCutoff == 20 && p?.screenOn == nil && p?.wait == nil, "till 6: \(String(describing: p))")
+expect(plan("Keep going till 6 with the lid closed", Picked(time: "till 6 pm")) == plan("Keep going till 6 with the lid closed"), "a time the model reworded")
+p = plan("Stay on while Final Cut is open", Picked(waitingFor: .app, name: "Final Cut"))
+expect(p?.wait == .app(apps[1]) && p?.end == nil, "while Final Cut is open: \(String(describing: p))")
+expect(plan("stay awake while Keynote is open", Picked(waitingFor: .app, name: "Keynote"))?.lines(now: noon).first?.text.hasPrefix("Whenever") == true, "an app that isn't open")
+expect(plan("until ffmpeg ends", Picked(waitingFor: .job, name: "ffmpeg", job: "swift build"))?.wait == .process("ffmpeg"), "their name beats the model's guess")
+expect(plan("until train.py is done", Picked(waitingFor: .job, name: "train.py", job: "none"))?.wait == .job(jobs.first { $0.name == "Python train.py" }!), "a script by name")
+expect(plan("until the Final Cut export is done", Picked(waitingFor: .job, name: "Final Cut export", job: "Final Cut Pro"))?.wait == .job(cut)
+       || plan("until the Final Cut export is done", Picked(waitingFor: .job, name: "Final Cut", job: "Final Cut Pro"))?.wait == .job(cut), "an app's export")
+expect(plan("while plugged in", Picked(waitingFor: .charger))?.wait == .charger, "charger")
+expect(plan("until this progress bar is done", Picked(waitingFor: .window))?.wait == .window, "a window")
+expect(plan("until 6pm", Picked(time: "6pm", waitingFor: .charger))?.wait == nil, "a choice nobody asked for is dropped")
+expect(plan("for 2 hours", Picked(time: "until 9pm"))?.end == noon + 7200, "a time nobody said is dropped")
+expect(plan("for 2 hours", Picked(screen: "off"))?.screenOn == nil, "a screen choice nobody made is dropped")
+expect(plan("for 2 hours with the screen off")?.screenOn == false && plan("for 2 hours, turn off the display")?.screenOn == false, "screen off without the model")
+expect(plan("stay awake forever")?.end == nil && plan("stay awake") != nil && plan("Turn on") != nil, "no end")
+expect(plan("stay awake for 3 hours, keep the lid open")?.lidClosed == false, "lid open")
+expect(plan("stay awake for 3 hours but not with the lid closed")?.lidClosed == false, "lid refused")
+expect(plan("I'm closing the lid, stay awake for 3 hours")?.lidClosed == true, "closing the lid")
+expect(plan("stay awake for 3 hours, stop when battery is below 30 percent")?.batteryCutoff == 30, "battery in words")
+expect(plan("stay awake for 3 hours, 5% battery")?.batteryCutoff == 5 && plan("for 3 hours, battery 0%")?.batteryCutoff == nil, "battery limits have limits")
+expect(plan("until the export is 50% done or 3 hours")?.batteryCutoff == nil, "50% of something else isn't the battery")
+expect(problem("until 6 or until ffmpeg ends", Picked(time: "until 6", waitingFor: .job, name: "ffmpeg"))?.contains("Pick one") == true, "two ends")
+expect(problem("until my laundry is done")?.contains("when to stop") == true, "no idea when to stop")
+expect(problem("let my mac sleep") != nil && problem("asdf") != nil && problem("") != nil, "not a request to stay awake")
+expect(problem("turn off")?.contains("click the cup") == true && plan("turn off in 2 hours")?.end == noon + 7200, "off now, and off later")
+expect(problem("until my build finishes", Picked(waitingFor: .job, name: "build", job: "none"))?.contains("can't see") == true, "a build that isn't running")
+expect(problem("until my build finishes", Picked(waitingFor: .job, job: "invented"))?.contains("can't see") == true, "a job the model made up")
+expect(problem("while Photoshop is open", Picked(waitingFor: .app, name: "Photoshop"))?.contains("Photoshop") == true, "an app that isn't there")
+expect(problem("while Photoshop is open", Picked(waitingFor: .app, name: "Keynote")) != nil, "an app nobody named")
+expect(problem("till 6 with the lid closed", hasLid: false)?.contains("Lid") == true, "no lid")
+expect(problem("until ffmpeg ends", Picked(waitingFor: .job, name: "ffmpeg"), seesProcesses: false)?.contains("edition") == true, "App Store edition")
+expect(plan("for 2 hours, screen off", Picked(screen: "off"))?.changesSettings == true && plan("for 2 hours")?.changesSettings == false, "says when it changes settings")
+expect(bestMatch("chrome", in: apps.map(\.name)) == 2 && bestMatch("code", in: apps.map(\.name)) == 5 && bestMatch("finalcut", in: ["Finder", "Final Cut"]) == 1, "app names")
+expect(bestMatch("cut", in: ["Shortcuts"]) == nil && bestMatch("", in: ["A"]) == nil, "whole words only")
+
+// Watching a window
+func look(_ text: String, _ shade: UInt8 = 0) -> Look { Look(text: text, picture: [UInt8](repeating: shade, count: 64)) }
+var w = WindowWatch(now: noon)
+expect(w.saw(look("40%"), at: noon) == .ask && w.heard(.working) == .wait, "working")
+expect(w.saw(look("40%"), at: noon + 60) == .wait, "the same words aren't read twice")
+expect(w.saw(look("Done"), at: noon + 120) == .ask && w.heard(.finished) == .wait, "one finished look isn't enough")
+expect(w.saw(look("41%"), at: noon + 180) == .ask && w.heard(.working) == .wait, "it was wrong, carry on")
+expect(w.saw(look("Done"), at: noon + 240) == .ask && w.heard(.finished) == .wait, "finished again")
+expect(w.saw(look("Done"), at: noon + 300) == .done(.finished), "still finished a minute later")
+w = WindowWatch(now: noon)
+_ = w.saw(look("Done 1"), at: noon); _ = w.heard(.finished)
+expect(w.saw(look("Done 2"), at: noon + 60) == .ask && w.heard(.finished) == .done(.finished), "two different finished looks")
+w = WindowWatch(now: noon)
+expect(w.saw(look("x"), at: noon) == .ask && w.heard(nil) == .wait && w.saw(look("x"), at: noon + 60) == .ask, "asks again after a failed answer")
+/// Looks at the same thing once a minute, `from` to `to` minutes after noon, and returns the last step.
+func stare(_ watch: inout WindowWatch, _ thing: Look, from: Int, to: Int) -> WindowWatch.Step {
+    var step = WindowWatch.Step.wait
+    for minute in from...to where step == .wait || step == .ask { step = watch.saw(thing, at: noon + Double(minute * 60)) }
+    return step
+}
+w = WindowWatch(now: noon)
+expect(stare(&w, look("", 0), from: 0, to: 18) == .wait && stare(&w, look("", 50), from: 19, to: 38) == .wait, "no words, but it moves")
+expect(stare(&w, look("", 52), from: 39, to: 39) == .done(.still), "no words and nothing moves for 20 minutes")
+w = WindowWatch(now: noon)
+_ = w.saw(look("90%"), at: noon); _ = w.heard(.working)
+expect(stare(&w, look("90%"), from: 1, to: 39) == .wait && stare(&w, look("90%"), from: 40, to: 40) == .done(.still), "a stuck job gets 40 minutes")
+var cursor = [UInt8](repeating: 0, count: 64); cursor[3] = 200
+w = WindowWatch(now: noon)
+_ = stare(&w, look(""), from: 0, to: 19)
+expect(w.saw(Look(text: "", picture: cursor), at: noon + 1200) == .done(.still), "a blinking cursor isn't movement")
+w = WindowWatch(now: noon)
+_ = w.saw(look("x"), at: noon); _ = w.heard(nil)
+expect(stare(&w, look("x"), from: 1, to: 19) == .ask && stare(&w, look("x"), from: 20, to: 20) == .done(.still), "ends even if the model never answers")
+w = WindowWatch(now: noon)
+_ = w.saw(look("90%"), at: noon); _ = w.heard(.working)
+expect(w.saw(look("90%"), at: noon + 7200) == .wait, "time asleep doesn't count as stuck")
+expect(w.missed(at: noon + 7260, gone: false) == .wait && w.missed(at: noon + 7320, gone: true) == .wait, "one failed look doesn't end it")
+expect(w.missed(at: noon + 7380, gone: true) == .done(.closed), "closed")
+expect(w.missed(at: noon + WindowWatch.limit, gone: false) == .done(.tooLong) && w.saw(look("50%"), at: noon + WindowWatch.limit) == .done(.tooLong), "never longer than 12 hours")
+expect(shortened("abc") == "abc" && shortened(String(repeating: "a", count: 9000) + "END").hasSuffix("END"), "keeps the end of a long log")
+expect(shortened(String(repeating: "a", count: 9000)).count < 2500, "long text is cut")
+
 // Admin prompt
 expect(shellQuoted("it's") == #"'it'\''s'"#, "shell quoting")
 expect(adminAppleScript(#"echo "a\b""#, prompt: "p") ==
