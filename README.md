@@ -45,9 +45,9 @@
 
 ### Download
 
-1. Get the zip from the [latest release](https://github.com/Iamishfaq07/caffeine-mac/releases/latest).
-2. Unzip it and drag **Caffeine.app** into **Applications**.
-3. Open it. The app isn't notarized by Apple, so macOS blocks it the first time: go to **System Settings > Privacy & Security** and choose **Open Anyway**. Or run:
+1. **[Download Caffeine.dmg](https://github.com/Iamishfaq07/caffeine-mac/releases/latest/download/Caffeine.dmg)** and double-click it.
+2. Drag **Caffeine** onto **Applications**.
+3. Open Caffeine from Applications. The app isn't notarized by Apple, so macOS blocks it the first time: go to **System Settings > Privacy & Security** and choose **Open Anyway**. Or run:
    ```bash
    xattr -dr com.apple.quarantine /Applications/Caffeine.app
    ```

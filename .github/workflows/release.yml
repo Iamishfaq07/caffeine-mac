@@ -32,7 +32,7 @@ jobs:
         run: UNIVERSAL=1 bash build.sh
 
       - name: Package
-        run: ditto -c -k --keepParent Caffeine.app "Caffeine-${TAG}.zip"
+        run: bash Installer/make-dmg.sh
 
       - name: Publish release
         env:
@@ -41,7 +41,7 @@ jobs:
           # Only this version's section of the changelog
           awk -v v="## Caffeine $TAG" '/^## /{on = ($0 == v)} on' CHANGELOG.md > notes.md
           [ -s notes.md ] || { echo "CHANGELOG.md has no section '## Caffeine $TAG'"; exit 1; }
-          gh release create "$TAG" "Caffeine-${TAG}.zip" \
+          gh release create "$TAG" Caffeine.dmg \
             --title "Caffeine $TAG" \
             --target "$GITHUB_SHA" \
             --notes-file notes.md
