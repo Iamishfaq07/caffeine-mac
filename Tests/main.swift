@@ -68,6 +68,8 @@ expect(commandLine("python train.py", matches: "python train.py"), "program and 
 expect(commandLine("/Applications/Burp Suite.app/Contents/MacOS/Burp Suite", matches: "burp suite"), "spaces in paths")
 expect(commandLine("c++ main.cc", matches: "c++"), "regex characters are plain text")
 expect(!commandLine("vim nmap-notes.txt", matches: "nmap"), "part of a word is not a match")
+expect(commandLine("/Applications/Xcode.app/usr/bin/swift-build -c release", matches: "swift build"), "a command that runs under another name")
+expect(!commandLine("vim swift-build.log", matches: "swift build"), "but not a file named after it")
 expect(!commandLine("nmap", matches: ""), "empty query")
 
 let ps = """
@@ -385,6 +387,40 @@ let topics: [(String, Topic)] = [
     ("how long is left?", .ending), ("when will it sleep", .ending), ("when does it stop", .ending),
     ("why did caffeine stop", .stopped), ("why is it paused", .stopped), ("did my build finish", .stopped), ("what happened to my export?", .stopped), ("what is the weather", .other),
 ]
+for (question, want) in [("how much battery do I have?", Topic.battery), ("is my mac hot?", .heat), ("why is my fan loud?", .heat), ("what's using my cpu?", .busy),
+                         ("can I close the lid?", .lid), ("are you awake?", .stopped), ("how is my battery?", .battery), ("is it safe to leave you on overnight?", .safe), ("do you send my data anywhere?", .privacy), ("did it sleep because the battery was low?", .slept)] {
+    expect(isQuestion(question) && guessTopic(question) == want, "\(question): \(isQuestion(question)) \(guessTopic(question))")
+}
+let orders: [(String, Order?)] = [
+    ("hi", .hello), ("Hello!", .hello), ("hey caffeine", .hello), ("thanks", .thanks), ("Thank you so much", .thanks),
+    ("help", .help), ("what can you do?", .help), ("who are you", .help), ("how does this work?", .help),
+    ("turn off", .off), ("stop", .off), ("turn it off please", .off), ("can you turn caffeine off", .off), ("let my mac sleep", .off), ("cancel the timer", .off), ("sleep now", .sleep), ("Go to sleep.", .sleep),
+    ("turn the screen off", .screenOff), ("make the screen turn off", .screenOff), ("switch off my display", .screenOff), ("let the screen turn off", .screenCanSleep),
+    ("stop at 30% battery", .cutoff(30)), ("pause when the battery reaches 15 percent", .cutoff(15)), ("turn off lid closed mode", .lidOff),
+    ("add 30 minutes", .more(30)), ("extend by an hour", .more(60)), ("30 more minutes", .more(30)),
+    // These say when to stop, so they are for Plan
+    ("until 11pm, screen off", nil), ("stop at 6pm", nil), ("till 6, stop at 20% battery", nil), ("stop when ffmpeg ends", nil), ("turn off in 2 hours", nil), ("turn off at 9", nil), ("stay awake", nil),
+    ("turn off when my build ends", nil), ("for 2 hours, stop at 20%", nil), ("keep the screen on", nil), ("extend to 6pm", nil), ("ok until 6", nil), ("stop my mac from sleeping", nil), ("hi, stay awake till 6", nil),
+    ("don't turn off", nil), ("never stop", nil), ("don't let my mac sleep", nil),
+]
+for (said, want) in orders { expect(Order(said) == want, "\(said): \(String(describing: Order(said)))") }
+for said in ["work with lid closed", "I'm going to close the lid", "don't let my mac sleep tonight", "stop my mac from sleeping", "until the battery is at 20%", "keep the screen on"] {
+    expect((try? Plan(Picked(), sentence: said, jobs: [], apps: [])) != nil, "\(said) is a plan")
+}
+for (said, chat) in [("I'm watching a movie", true), ("change the color to blue", true), ("until my thing is over", false)] {
+    do { _ = try Plan(Picked(), sentence: said, jobs: [], apps: []); expect(false, "\(said) isn't a plan") } catch { expect((error as? Unclear)?.isChat == chat, "\(said): chat \(chat)") }
+}
+for said in ["I'm watching a movie", "my download is slow"] {       // what the model tends to pick
+    for picked in [Picked(waitingFor: .app, name: "movie"), Picked(waitingFor: .job)] {
+        do { _ = try Plan(picked, sentence: said, jobs: [], apps: []); expect(false, "\(said) isn't a plan") } catch { expect((error as? Unclear)?.isChat == true, "\(said) is chat") }
+    }
+}
+do { _ = try Plan(Picked(waitingFor: .app, name: "Foo"), sentence: "while Foo is open", jobs: [], apps: []); expect(false, "no Foo") } catch { expect((error as? Unclear)?.isChat == false, "a missing app is still said") }
+expect(runningJobs("7 1 1.0 /bin/zsh -c { case x; } && make all\n8 7 90.0 /usr/bin/make all", ignoring: 1).map(\.name) == ["make all"], "a script on the command line isn't the job: \(runningJobs("7 1 1.0 /bin/zsh -c { case x; } && make all\n8 7 90.0 /usr/bin/make all", ignoring: 1))")
+expect(runningJobs("7 1 90.0 /bin/tool -c swiftc Sources/*.swift -o Live.app/Contents/MacOS/Live", ignoring: 1).first?.name == "tool", "an app named in an option")
+expect(goodReply("Type 'check wifi' in Settings.") == nil && goodReply("That's under the gear.") == nil, "no made-up directions")
+expect(goodReply("Your battery is at 80%.") == "Your battery is at 80%.", "a plain reply stays")
+expect(goodReply("I've turned the screen off for you.") == nil && goodReply("I'll keep your Mac awake until 6.") == nil && goodReply("Sure! I have started a timer.") == nil && goodReply("  ") == nil, "no claims about things it didn't do")
 for (question, want) in topics { expect(guessTopic(question) == want, "\(question): \(guessTopic(question))") }
 
 let history = """
@@ -408,6 +444,28 @@ let whole = sleepAnswer("has it slept?", spans, now: day, calendar: utc)
 expect(whole.hasPrefix("Your Mac slept 2 times in the last 24 hours, 8h 30m in all. The longest was from"), whole)
 expect(sleepAnswer("did it sleep today?", [], now: day, calendar: utc) == "Your Mac hasn't slept today.", "no sleep")
 expect(sleepAnswer("did it sleep yesterday?", [spans[1]], now: day, calendar: utc) == "Your Mac didn't sleep yesterday.", "another day")
+
+// A build that looks idle while its compilers work is still found, by name or by kind
+let quiet = Job(pid: 7, name: "swift build", isApp: false, cores: 0), loud = Job(pid: 8, name: "node server.js", isApp: false, cores: 2)
+for (name, said) in [("swift build", "until my swift build ends"), ("", "until my build ends")] {
+    let found = try? Plan(Picked(waitingFor: .job, name: name, job: "none"), sentence: said, jobs: [loud], idle: [quiet], apps: [])
+    expect(found?.wait == .job(quiet), "\(said): \(String(describing: found?.wait))")
+}
+expect((try? Plan(Picked(waitingFor: .job, name: "node", job: "none"), sentence: "until node ends", jobs: [loud], idle: [Job(pid: 9, name: "node", isApp: false, cores: 0)], apps: []))?.wait == .job(loud), "busy jobs come first")
+
+// Coffee: an hour awake is one shot
+for (minutes, name, mg) in [(15, "¼ espresso", 16), (30, "½ espresso", 32), (60, "1 cappuccino", 63), (75, "1¼ cappuccinos", 79), (90, "1½ lattes", 95), (120, "2 lattes", 126),
+                            (180, "1½ americanos", 189), (240, "2 americanos", 252), (480, "4 americanos", 504), (600, "5 americanos", 630), (1, "¼ espresso", 16)] {
+    let round = Round(minutes: Double(minutes))
+    expect(round.name == name && round.milligrams == mg, "\(minutes) min pours \(round.name), \(round.milligrams) mg")
+}
+let four = Round(minutes: 480)
+expect((0..<4).map { four.fill(ofCup: $0, left: 0.625) } == [1, 1, 0.5, 0], "cups empty one after another")
+expect(four.milligrams(left: 0) == 0 && four.milligrams(left: 0.5) == 252, "caffeine wears off")
+expect((1...2000).allSatisfy { let round = Round(minutes: Double($0)); return round.cups > 0 && !round.name.hasPrefix(" ") }, "every length has a name")
+
+for question in ["how much caffeine is left?", "How many cups are left?", "how much coffee do I have"] { expect(guessTopic(question) == .ending, question) }
+expect(guessTopic("how much battery is left?") == .battery, "battery isn't coffee")
 
 // Admin prompt
 expect(shellQuoted("it's") == #"'it'\''s'"#, "shell quoting")

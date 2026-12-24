@@ -38,18 +38,87 @@ func endingText(_ window: String, line: String?, at time: Date) -> String {
 // MARK: - Questions
 
 /// What a question can be about, in words the model understands.
+/// “How much caffeine is left?”, “how many cups to go?”
+func asksAboutCoffee(_ text: String) -> Bool {
+    mentions(#"\bhow (?:much|many)\b.*\b(?:caffeine|coffees?|cups?|mg|espressos?|cappuccinos?|lattes?|americanos?)\b"#, in: text.lowercased())
+}
+
 enum Topic: String, CaseIterable {
     case awake = "why the Mac is awake now, or what stops it from sleeping"
     case slept = "whether, when or why the Mac slept earlier"
     case ending = "how much time is left, or when it will stop or sleep"
     case stopped = "why the app stopped, paused or is off, or whether a job finished"
+    case battery = "the battery or the charger"
+    case heat = "heat, temperature or the fans"
+    case busy = "which programs are using the processor, or why the Mac is slow"
+    case lid = "whether the lid can be closed"
+    case safe = "whether it is safe to leave the app on"
+    case privacy = "what happens to the person's data"
     case other = "something else"
+}
+
+/// Something to do or say right away, in a sentence of its own. Anything with a time or a job to wait for is a Plan.
+enum Order: Equatable {
+    case hello, thanks, help, off, sleep, screenOff, screenCanSleep, lidOff, cutoff(Int), more(Int)
+
+    init?(_ raw: String) {
+        var text = raw.lowercased().replacingOccurrences(of: "’", with: "'")
+            .replacingOccurrences(of: #"[^\w'%:. -]+"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: " .-"))
+        func matches(_ pattern: String) -> Bool { mentions("^(?:\(pattern))$", in: text) }
+
+        let name = #"(?: (?:caffeine|there|again|buddy|friend))?"#
+        if matches(#"(?:hi+|hey+|hello+|yo|hola|good (?:morning|afternoon|evening)|how are you(?: doing)?)"# + name) { self = .hello; return }
+        if matches(#"(?:ok(?:ay)? )?(?:thanks|thank you|thx|ty|great|cool|nice|perfect|awesome|good job|well done)(?: (?:so much|a lot|very much))?"# + name) { self = .thanks; return }
+
+        let polite = #"^(?:(?:hey|hi|ok|okay|please|just|now|caffeine|(?:can|could|will|would) you)\s+)+(?=\w)|\s+(?:please|now|for me|right now)$"#
+        text = text.replacingOccurrences(of: polite, with: "", options: .regularExpression)
+
+        let it = #"(?:it|this|that|yourself|caffeine|the timer|timer|everything)"#
+        let mac = #"(?:it|(?:my|the|this) (?:mac|macbook|computer|laptop))"#
+        let screen = #"(?:(?:the|my) )?(?:screen|display|monitor)"#
+        if matches(#"help(?: me)?|(?:what|which things) can (?:you|i|this|it|caffeine) (?:do|ask|say|type)(?: .*)?|what do you do|(?:who|what) are you|what is (?:this|caffeine)|"#
+                   + #"how (?:does|do) (?:this|it|you|caffeine) work|how (?:do|can) i use (?:this|it|you|caffeine)|what should i (?:type|say|ask)"#) {
+            self = .help
+        } else if matches(#"sleep|go to sleep|put \#(mac) to sleep"#) {
+            self = .sleep
+        } else if matches(#"stop|cancel|off|disable|(?:turn|switch|shut) off|(?:stop|cancel|end|disable) \#(it)|(?:turn|switch|shut) \#(it) off|(?:turn|switch|shut) off \#(it)|"#
+                          + #"let \#(mac) sleep(?: again| as usual| normally)?|stop keeping \#(mac) awake"#) {
+            self = .off
+        } else if matches(#"\#(screen) off|(?:turn|switch|shut|make|put) \#(screen) (?:(?:turn|go|switch) )?off|(?:turn|switch|shut) off \#(screen)"#) {
+            self = .screenOff
+        } else if matches(#"(?:let|allow) \#(screen) (?:to )?(?:sleep|(?:turn|go|switch) off)"#) {
+            self = .screenCanSleep
+        } else if matches(#"(?:turn|switch) off (?:the )?lid(?:[ -]closed)?(?: mode)?|(?:turn|switch) (?:the )?lid(?:[ -]closed)?(?: mode)? off"#) {
+            self = .lidOff
+        } else if let parts = firstMatch(#"^(?:stop|pause|turn off|switch off|end)(?: it)? (?:at|when|if|once|below|under)(?: (?:the|my|battery|charge|is|at|it|gets|reaches|hits|falls|drops|goes|to|below|under))* (\d{1,2}) ?(?:%|per ?cent)(?: (?:of )?(?:battery|charge))?$"#, in: text),
+                  let percent = Int(parts[1]), (5...95).contains(percent) {
+            self = .cutoff(percent)
+        } else if matches(#"(?:add|extend|plus|another|give (?:me|it) (?:another|\w+ more)|\w+ more)\b.*"#), !mentions(#"\b(?:until|till?|to|at|while|when|by \d+ ?[ap]m)\b"#, in: text) {
+            let now = Date()
+            guard let end = spokenEnd(text, now: now) else { return nil }
+            self = .more(Int((end.timeIntervalSince(now) / 60).rounded()))
+        } else {
+            return nil
+        }
+    }
+}
+
+/// The model only talks; it can't do anything. nil if a reply is empty or claims that it did something.
+func goodReply(_ raw: String) -> String? {
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty, text.count <= 400,
+          !mentions(#"\b(?:settings|gear|menu)\b"#, in: text),          // it makes up where things are
+          !mentions(#"\b(?:i've|i have|i'll|i will|i'm|i am|i just)\s+(?:now |just |already )?(?:turn|start|set|keep|stop|paus|chang|clos|add|extend|enabl|disabl|put|mak|made|adjust|activat)\w*"#,
+                    in: text.replacingOccurrences(of: "’", with: "'")) else { return nil }
+    return text
 }
 
 /// "can you stay awake till 6?" asks for something, so it isn't one.
 func isQuestion(_ text: String) -> Bool {
     let about = #"(?:is|are|was|were|has|have|had|did|does|do|will|would|can|could|should|won't|didn't|doesn't|isn't)"#
-    return mentions(#"^\s*(?:(?:so|hey|and|ok|okay|please|tell me|show me|explain)[ ,]+)*(?:why|who|which|did|didn't|does|doesn't|is|isn't|was|has|hasn't|had|how (?:long|much|many|come)|(?:what|what's|whats)(?! about)|when \#(about))\b"#,
+    return mentions(#"^\s*(?:(?:so|hey|and|ok|okay|please|tell me|show me|explain)[ ,]+)*(?:why|who|which|how(?:'s| is| are)|(?:can|could|may|should) i|are you (?:awake|on|off|running|working|there|still)|did|didn't|do you|does|doesn't|is|isn't|was|has|hasn't|had|how (?:long|much|many|come)|(?:what|what's|whats)(?! about)|when \#(about))\b"#,
                     in: text.replacingOccurrences(of: "’", with: "'"))
 }
 
@@ -60,6 +129,14 @@ func guessTopic(_ raw: String) -> Topic {
     let sleep = mentions(#"\b(?:sleep|slept|sleeping|asleep|awake|wake|woke)\b"#, in: text)
     if mentions(#"\b(?:didn't|won't|doesn't|can't|isn't|not|never)\b.*\bsleep"#, in: text) { return .awake }
     if past, sleep { return .slept }
+    if mentions(#"\b(?:private|privacy|spy|spying|track|tracking|(?:my|any|the) data)\b"#, in: text) { return .privacy }
+    if mentions(#"\blid\b"#, in: text) { return .lid }
+    if mentions(#"\b(?:safe|harm|damage|dangerous)\b"#, in: text) { return .safe }
+    if mentions(#"\b(?:hot|heat|warm|temperature|fans?|overheat\w*)\b"#, in: text) { return .heat }
+    if mentions(#"\b(?:battery|charg\w*|plugged)\b"#, in: text) { return .battery }
+    if mentions(#"\b(?:cpu|processor|slow|busy)\b"#, in: text) { return .busy }
+    if mentions(#"\bare you\b"#, in: text) { return .stopped }
+    if asksAboutCoffee(text) { return .ending }
     if mentions(#"\b(?:how long|how much (?:time|longer)|when (?:will|does|is)|time (?:is )?left|remaining)\b"#, in: text) { return .ending }
     if mentions(#"\b(?:stop|stopped|paused?|off|finish|finished|end|ended|done|fail|failed|happened)\b"#, in: text) { return .stopped }
     return sleep || mentions(#"\bkeep(?:s|ing)?\b"#, in: text) ? .awake : .other

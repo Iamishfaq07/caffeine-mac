@@ -30,7 +30,7 @@
 | **Hear how it went** | Choose a window to watch. When its work ends, Caffeine quotes the result: "BUILD FAILED, 2 errors". |
 | **Ask why** | "Why is my Mac still awake?" "Did it sleep last night?" You get an answer from what your Mac recorded. |
 | **Lid closed** | Keep working with the lid shut. No external display, no password. Open the lid and Caffeine tells you whether your Mac really stayed awake. |
-| **A cup that drains** | The drink in the panel and in the menu bar goes down as your timer does. |
+| **Coffee by the hour** | Every hour awake is one shot. 1 hour pours a cappuccino, 2 hours 2 lattes, 8 hours 4 americanos, and they empty as the caffeine wears off. |
 | **Timers** | One click for 15 minutes to 8 hours, or no end. Or type `45`, `2 hours`, `1h30m`, `17:30` or `5pm`. Add more time while it runs. |
 | **Automatic** | Turn on while an app is open, until a process ends, on the charger, with a display connected, or while your Mac is busy. |
 | **Safe on battery** | Pauses at the battery level you choose, and when your Mac gets too hot. |
@@ -72,14 +72,14 @@ cp -R Caffeine.app /Applications/ && open /Applications/Caffeine.app
 
 | To | Do this |
 |---|---|
-| Turn on or off | Click the menu bar icon, or press **⌃⌥⌘C** anywhere |
-| Open the panel | Right-click or ⌥-click the icon |
+| Turn on or off | Press **⌃⌥⌘C** anywhere, or click the menu bar icon and use the switch |
+| Open the panel | Click the menu bar icon |
 | Set a time | Pick one, or type it in the box at the top |
 | Keep going with the lid shut | Turn on **Lid closed** |
 | Wait for a job | Type "until ffmpeg ends", or open **Automatic** and type a process name or PID |
 | Find out what's going on | Type a question, such as "how long is left?" |
 
-To open the panel with a normal click instead, turn off **Settings > Click the icon to turn on or off**.
+To turn Caffeine on or off with a normal click instead, turn on **Settings > Click the icon to turn on or off**. A right-click then opens the panel.
 
 ### From scripts and coding agents
 
@@ -100,7 +100,7 @@ On macOS 26 or later, with Apple silicon and Apple Intelligence turned on, the b
 | **Offer to wait for a job** | Turn on **Automatic > Offer to wait for long jobs**. When a build, an export or a script keeps your Mac busy, Caffeine offers to stay awake until it ends. It goes by processor use, so it doesn't notice downloads. |
 | **Watch a window** | Choose a window in **Automatic**. Caffeine reads it about once a minute and stops when it looks finished twice in a row, when nothing has changed for a while, or after 12 hours. Then it picks the line that says how it went and shows it to you. macOS may ask you to allow screen recording. |
 
-Everything runs on your Mac, and nothing Caffeine reads is saved or sent. The model only points at words in your sentence or picks from a list; ordinary code checks its answer. When you ask a question, the facts come from macOS, never from the model. Battery, heat and lid-closed limits never depend on it.
+Everything runs on your Mac, and nothing Caffeine reads is saved or sent. The model only points at words in your sentence or picks from a list; ordinary code checks its answer. When you ask about your Mac, the facts come from macOS, never from the model. In small talk the model writes the reply itself, but it can only talk, not do anything. Battery, heat and lid-closed limits never depend on it.
 
 To see how well it does on your Mac, run `bash Tools/try-intelligence.sh`.
 
@@ -138,6 +138,7 @@ Sources/System.swift   power, lid, battery, CPU and processes
 Sources/Model.swift    the app's state
 Sources/Panel.swift    the panel      Sources/Cup.swift   the cup
 Sources/Theme.swift    colors         Sources/App.swift   menu bar icon and shortcut
+Sources/Icons.swift    icons
 Tests/main.swift       tests          test.sh             runs them
 Tools/snapshot.sh      renders the panel to PNG       Tools/pictures.sh   makes the pictures above
 Store/                 the App Store edition, Caffeine Cup: no lid-closed mode or processes

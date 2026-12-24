@@ -56,6 +56,28 @@ enum Theme: String, CaseIterable, Identifiable {
     }
 }
 
+extension Coffee {
+    /// The coffee, from its surface down.
+    var colors: (top: Color, bottom: Color) {
+        switch self {
+        case .espresso: return (Color(hex: 0x8A5126), Color(hex: 0x32180A))
+        case .cappuccino: return (Color(hex: 0xC48B58), Color(hex: 0x7A4722))
+        case .latte: return (Color(hex: 0xDDB386), Color(hex: 0xAE7A4C))
+        case .americano: return (Color(hex: 0x74401D), Color(hex: 0x241007))
+        }
+    }
+
+    /// Milk foam, or crema, and how much of the drink it covers.
+    var foam: (color: Color, depth: Double) {
+        switch self {
+        case .espresso: return (Color(hex: 0xD9A15F), 0.14)
+        case .cappuccino: return (Color(hex: 0xFFF4E2), 0.34)
+        case .latte: return (Color(hex: 0xFFF4E2), 0.16)
+        case .americano: return (Color(hex: 0xC08A50), 0.07)
+        }
+    }
+}
+
 enum IconStyle: String, CaseIterable, Identifiable {
     case cup, bolt, eye, sun
 

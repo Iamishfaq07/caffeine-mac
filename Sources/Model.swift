@@ -104,6 +104,7 @@ final class CaffeineModel: ObservableObject {
     private var limited: (wait: Plan.Wait, addedRule: Bool)?       // what `deadline` is for
     private var lastEnding: String?
     private let sleeps: () async -> [SleepSpan]?
+    private let turnScreenOff: () -> Void
     private var tickTimer: Timer?
     private var endTimer: Timer?
     private var powerSource: CFRunLoopSource?
@@ -111,13 +112,14 @@ final class CaffeineModel: ObservableObject {
     init(defaults: UserDefaults = .standard, readBattery: @escaping () -> Battery? = { Machine.battery },
          intelligence: @escaping () -> Intelligence? = { .onDevice },
          pickWindow: @escaping () async throws -> ChosenWindow? = { try await chooseWindow() }, lookInterval: Double = 60,
-         sleeps: @escaping () async -> [SleepSpan]? = { await sleepHistory() }) {
+         sleeps: @escaping () async -> [SleepSpan]? = { await sleepHistory() }, turnScreenOff: @escaping () -> Void = { Machine.screenOff() }) {
         self.defaults = defaults
         self.readBattery = readBattery
         self.intelligence = intelligence
         self.pickWindow = pickWindow
         self.lookInterval = lookInterval
         self.sleeps = sleeps
+        self.turnScreenOff = turnScreenOff
         func flag(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
         lidMode = flag("lidClosedMode", false)
         keepScreenOn = flag("keepScreenOn", true)
@@ -130,7 +132,7 @@ final class CaffeineModel: ObservableObject {
         spotJobs = flag("spotJobs", false)
         watchedApps = defaults.stringArray(forKey: "watchedApps") ?? []
         sleepWhenDone = flag("sleepWhenDone", false)
-        clickToToggle = flag("clickToToggle", true)
+        clickToToggle = flag("clickToToggle", false)
         showCountdown = flag("showCountdown", true)
         notificationsOn = flag("notificationsOn", true)
         colorIcon = flag("colorIcon", true)
@@ -540,6 +542,7 @@ final class CaffeineModel: ObservableObject {
         if startCustom(text) { return nil }
         let sentence = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
         guard !sentence.isEmpty else { return "Try 45, 2 hours, 17:30 or “until 6pm”." }
+        if let order = Order(sentence), let answer = carryOut(order) { reply = answer; return nil }
 
         planRequest += 1
         let request = planRequest
@@ -550,7 +553,8 @@ final class CaffeineModel: ObservableObject {
             if request == planRequest { reply = answer }
             return nil
         }
-        let jobs = Edition.isStore ? [] : Array((await currentJobs() ?? []).filter { $0.cores >= 0.05 }.prefix(12))
+        let running = await jobsNow()
+        let jobs = Array(running.filter { $0.cores >= 0.05 }.prefix(12))
         var picked = Picked()        // without the model, times and the lid still work
         if let model = intelligence() {
             let names = jobs.map(\.name)
@@ -558,10 +562,15 @@ final class CaffeineModel: ObservableObject {
         }
         guard request == planRequest else { return nil }       // they typed something else meanwhile
         do {
-            plan = try Plan(picked, sentence: sentence, jobs: jobs, apps: knownApps(), hasLid: hasLid, seesProcesses: !Edition.isStore)
+            plan = try Plan(picked, sentence: sentence, jobs: jobs, idle: running.filter { !jobs.contains($0) }, apps: knownApps(), hasLid: hasLid, seesProcesses: !Edition.isStore)
             return nil
         } catch {
-            return (error as? Unclear)?.text ?? "I couldn't work that out."
+            guard let unclear = error as? Unclear else { return "I couldn't work that out." }
+            guard unclear.isChat, intelligence() != nil else { return unclear.text }
+            let about = guessTopic(sentence)         // "my mac is so hot" is as good as a question
+            let answer = [.battery, .heat, .busy, .safe, .privacy].contains(about) ? await self.answer(sentence) : await chat(sentence, jobs: jobs)
+            if request == planRequest { reply = answer }
+            return nil
         }
     }
 
@@ -603,6 +612,91 @@ final class CaffeineModel: ObservableObject {
         return nil
     }
 
+    // MARK: Chat
+
+    /// Does it and says so. nil if it needs a plan after all.
+    private func carryOut(_ order: Order) -> String? {
+        switch order {
+        case .hello: return "Hi! \(now) \(ideas)"
+        case .thanks: return "Any time."
+        case .help: return "I keep your Mac awake for as long as you need. \(ideas)"
+        case .off, .sleep:
+            let wasOff = status == .off
+            turnOff()
+            return (wasOff ? "\(appName) is already off." : "\(appName) is off now.")
+                + (order == .sleep ? " To put your Mac to sleep right away, choose Apple menu > Sleep." : " Your Mac sleeps as usual.")
+        case .screenOff where !Edition.isStore:
+            // A moment later, so letting go of Return doesn't light it up again
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [turnScreenOff] in turnScreenOff() }
+            return "Turning the screen off. " + (status.isAwake ? "Your Mac stays awake." : "\(appName) is off, so your Mac may sleep soon after.")
+        case .screenOff, .screenCanSleep:
+            keepScreenOn = false
+            apply()
+            return "OK. The screen can turn off by itself while your Mac stays awake."
+        case .lidOff:
+            lidMode = false
+            apply()
+            return "Lid-closed mode is off. Your Mac sleeps when you close the lid."
+        case .cutoff(let percent):
+            guard battery != nil else { return "This Mac has no battery, so there's nothing to watch." }
+            batteryCutoff = percent
+            apply()
+            return "OK. \(appName) pauses when the battery reaches \(percent)%." + (status == .off ? " It's off right now." : "")
+        case .more(let minutes):
+            guard userOn, endDate != nil else { return nil }
+            extend(minutes: minutes)
+            return endDate.map { "OK, until \(clockTime($0)) now." }
+        }
+    }
+
+    private var now: String { status == .off ? "\(appName) is off, so your Mac sleeps as usual." : "\(title): \(detail)." }
+
+    private var ideas: String {
+        "Try “stay awake for 2 hours”, " + (Edition.isStore ? "“till 6, screen off” or “how long is left?”" : "“until my build ends” or “did my Mac sleep last night?”")
+    }
+
+    private func chat(_ message: String, jobs: [Job]) async -> String {
+        let facts = await facts(jobs: jobs)
+        guard let model = intelligence(),
+              let said = try? await within(20, { try await model.chat(message, facts) }), let reply = goodReply(said) else { return "I'm not sure about that. \(ideas)" }
+        return reply
+    }
+
+    private func facts(jobs: [Job]) async -> String {
+        let others = othersKeepingAwake()
+        return [
+            now, batteryText, heatText, busyText(jobs),
+            others.isEmpty ? nil : "Other programs keeping this Mac awake: \(others.joined(separator: ", ")).",
+            "The time is \(clockTime(Date())).",
+        ].compactMap { $0 }.joined(separator: "\n")
+    }
+
+    private var batteryText: String {
+        guard let battery = battery else { return "This Mac has no battery. It runs on power." }
+        return "The battery is at \(battery.percent)%, " + (battery.charging ? "and charging." : onAC ? "and the charger is connected." : "and the charger isn't connected.")
+    }
+
+    private var heatText: String {
+        switch Machine.heat {
+        case .normal: return "macOS says this Mac isn't too hot."
+        case .serious: return "This Mac is hot, and macOS is slowing it down."
+        case .critical: return "This Mac is far too hot. Give it a rest."
+        }
+    }
+
+    private func busyText(_ jobs: [Job]) -> String? {
+        if Edition.isStore { return nil }
+        let busy = jobs.filter { $0.cores >= 0.2 }.prefix(3).map(\.name)
+        return busy.isEmpty ? "Nothing is using much of the processor." : "Using the processor most: \(ListFormatter.localizedString(byJoining: Array(busy)))."
+    }
+
+    private var lidText: String {
+        if Edition.isStore { return "Not with this edition. Your Mac sleeps when you close the lid." }
+        guard hasLid else { return "This Mac has no lid to close." }
+        if lidMode, status.isAwake { return "Yes. Lid-closed mode is on, so your Mac stays awake with the lid shut." }
+        return lidMode ? "Lid-closed mode is on, but \(appName) is \(title.lowercased()), so your Mac would sleep." : "Not yet: your Mac would sleep. Type “stay awake with the lid closed” first."
+    }
+
     // MARK: Ask why
 
     /// The model only says what the question is about. The facts and the words are ours.
@@ -621,25 +715,43 @@ final class CaffeineModel: ObservableObject {
             switch status {
             case .off: return "\(appName) is off, so your Mac sleeps as usual."
             case .paused: return "\(appName) is paused. \(detail)."
-            case .awake(.timer(let end)): return "\(shortRemaining(end.timeIntervalSinceNow)) left, until \(clockTime(end)). Then your Mac can sleep."
+            case .awake(.timer(let end)):
+                let time = "\(shortRemaining(end.timeIntervalSinceNow)) left, until \(clockTime(end))"
+                if let round = round, asksAboutCoffee(question) {
+                    return "\(round.milligrams(left: level(at: Date()))) of \(round.milligrams) mg from \(round.name). It wears off in \(time.replacingOccurrences(of: " left, until", with: ", at"))."
+                }
+                return "\(time). Then your Mac can sleep."
             case .awake(.indefinite): return "There's no end set. Your Mac stays awake until you turn \(appName) off."
             case .awake: return "\(detail). Then your Mac can sleep."
             }
         case .stopped:
             if status.isPaused { return "\(appName) is paused. \(detail)." }
-            let now = status.isAwake ? "\(appName) is on. \(detail)." : "\(appName) is off."
-            return [now, lastEnding.map { "Last: \($0)" }].compactMap { $0 }.joined(separator: " ")
-        case .other:
-            return "I can tell you why your Mac is awake, how long is left" + (Edition.isStore ? "." : ", and when it slept.")
+            let state = status.isAwake ? "\(appName) is on. \(detail)." : "\(appName) is off."
+            return [state, lastEnding.map { "Last: \($0)" }].compactMap { $0 }.joined(separator: " ")
+        case .battery:
+            var parts = [batteryText]
+            if mentions(#"\b(?:why|drain\w*|fast|quick\w*|using)\b"#, in: question) { parts += [busyText(await jobsNow()), await whyAwake()].compactMap { $0 } }
+            if batteryCutoff > 0, battery != nil { parts.append("\(appName) pauses at \(batteryCutoff)%.") }
+            return parts.joined(separator: " ")
+        case .safe:
+            return "Yes. \(appName) pauses when your Mac gets too hot" + (battery != nil && batteryCutoff > 0 ? " or the battery reaches \(batteryCutoff)%." : ".")
+                + (lidMode && hasLid ? " With the lid closed, keep it out of a bag, so it can cool." : "")
+        case .privacy: return "Everything stays on this Mac. \(appName) never connects to the internet, and the AI is Apple's own, running on your Mac."
+        case .heat: return [heatText, busyText(await jobsNow())].compactMap { $0 }.joined(separator: " ")
+        case .busy: return busyText(await jobsNow()) ?? "This edition can't see other programs."
+        case .lid: return lidText
+        case .other: return await chat(question, jobs: await jobsNow())
         }
     }
+
+    private func jobsNow() async -> [Job] { Edition.isStore ? [] : await currentJobs() ?? [] }
 
     private func whyAwake() async -> String {
         let others = othersKeepingAwake()
         let list = ListFormatter.localizedString(byJoining: others)
-        if status.isAwake { return "\(appName) is keeping it awake. \(detail)." + (others.isEmpty ? "" : " So is \(list).") }
+        if status.isAwake { return "\(appName) is keeping it awake. \(detail)." + (others.isEmpty ? "" : " So \(others.count == 1 ? "is" : "are") \(list).") }
         if await Lid.sleepDisabledSystemWide() { return "Sleep is turned off for this whole Mac. That isn't \(appName)'s timer or rules." }
-        if !others.isEmpty { return "\(appName) isn't keeping it awake, but \(list) is." }
+        if !others.isEmpty { return "\(appName) isn't keeping it awake, but \(list) \(others.count == 1 ? "is" : "are")." }
         return "Nothing is keeping it awake. It sleeps when you've been away for as long as System Settings says."
     }
 
@@ -962,6 +1074,12 @@ final class CaffeineModel: ObservableObject {
         if autoWhenBusy { parts.append("busy") }
         guard let first = parts.first else { return Edition.isStore ? "Apps, charger, displays and more" : "Apps, processes, charger and more" }
         return ([first.prefix(1).uppercased() + first.dropFirst()] + parts.dropFirst()).joined(separator: ", ")
+    }
+
+    /// The coffee the timer poured.
+    var round: Round? {
+        guard userOn, let start = startDate, let end = endDate else { return nil }
+        return Round(minutes: end.timeIntervalSince(start) / 60)
     }
 
     /// How full the cup is: 1 with no end, draining as a timer runs down.
