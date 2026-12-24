@@ -572,7 +572,10 @@ final class CaffeineModel: ObservableObject {
             guard let window = try await pickWindow() else { return nil }
             guard let first = await window.look() else {
                 window.letGo()
-                return "\(appName) couldn't see that window. Allow it in System Settings > Privacy & Security > Screen & System Audio Recording."
+                let problem = "\(appName) couldn't see anything in “\(window.name)”. If it isn't empty, allow \(appName) in "
+                    + "System Settings > Privacy & Security > Screen & System Audio Recording."
+                if !panelVisible { notify(problem) }        // the panel closes when the picker opens
+                return problem
             }
             stopWatchingWindow()
             endTimerForWait()
