@@ -123,7 +123,7 @@ struct TryIntelligence {
 
         print("\nWhat a question is about (questions the plain rules can't place)")
         let questions: [(String, Topic)] = [
-            ("what's going on with my Mac's power?", .awake), ("why is the battery draining so fast with nothing open?", .awake),
+            ("what's going on with my Mac's power?", .awake), ("why is the battery draining so fast with nothing open?", .battery), ("what keeps the machine up?", .awake),
             ("how much more do I have?", .ending), ("what happened to my export?", .stopped), ("who won the world cup?", .other),
             ("why did you give up on my build?", .stopped), ("was the machine out cold during the night?", .slept),
         ]

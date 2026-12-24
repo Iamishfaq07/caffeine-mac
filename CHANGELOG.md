@@ -1,3 +1,18 @@
+## Caffeine v2.2.1
+
+**A new look, coffee by the hour, and a box that understands ordinary chat**
+
+- **It pours your coffee.** Pick a time and watch it fill: 1 hour is a cappuccino, 2 hours are 2 lattes, 8 hours are 4 americanos. Every hour awake is one shot, about 63 mg of caffeine, and the cups empty one by one as it wears off. Ask "how much caffeine is left?" at any time.
+- **A new look.** A glass cup that bubbles and steams, a new app icon, and icons that show what they do: the lid folds, the screen lights up, the battery shows its real level. With Reduce Motion on, it all stays still.
+- **Just say it.** "Turn off", "turn the screen off", "stop at 30% battery", "add 30 minutes" and "work with the lid closed" now work.
+- **Ask about your Mac.** Battery, heat, what's using the processor, whether you can close the lid, and whether it's safe to leave on overnight.
+- **Say anything else.** Say hi, ask what it can do, or go off topic, and you get a reply instead of an error. With Apple Intelligence, the reply is written on your Mac.
+- **A normal click opens the panel.** To turn Caffeine on or off with a click, as before, use the switch in Settings.
+- Fixed: "until my build ends" could fail while the build was waiting for its compilers.
+- "Are you awake?" no longer offers to turn Caffeine on, and "what can you do?" gets a proper answer.
+
+**Install:** double-click `Caffeine.dmg` and drag Caffeine onto Applications. To update, quit Caffeine first.
+
 ## Caffeine v2.2.0
 
 **AI that keeps your Mac awake, on your Mac only**

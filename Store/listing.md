@@ -33,7 +33,7 @@ awake,sleep,prevent,timer,screen,display,battery,menu bar,presentation,download,
 ```
 Caffeine Cup keeps your Mac awake for as long as you need, then lets it sleep again.
 
-Click the cup in the menu bar and your Mac stays awake. Pick a time, and the drink goes down as the timer does, so one look tells you how long is left.
+Click the cup in the menu bar, pick a time, and your Mac stays awake. The drink goes down as the timer does, so one look tells you how long is left.
 
 TIMERS
 • One click for 15 minutes to 8 hours, or no end
@@ -72,7 +72,7 @@ Caffeine Cup keeps your Mac awake while the lid is open. Closing the lid still p
 ## Notes for App Review
 
 ```
-Caffeine Cup is a menu bar app, so it has no Dock icon or main window. After opening it, look for the cup in the menu bar. Left-click turns it on or off. Right-click opens the panel.
+Caffeine Cup is a menu bar app, so it has no Dock icon or main window. After opening it, look for the cup in the menu bar. Click it to open the panel.
 
 It keeps the Mac awake with the public IOKit function IOPMAssertionCreateWithName. No account or sign-in is needed.
 

@@ -47,6 +47,7 @@ final class PowerAssertion {
 #if STORE
 /// Acts like a Mac without a lid.
 enum Lid {
+    static var rehearsing = false
     static let isClosed: Bool? = nil
     static let isDocked = false
     static func recheck() {}
@@ -66,8 +67,12 @@ enum Lid {
 enum Lid {
     private static let setClamshellSleepState: UInt32 = 12   // kPMSetClamshellSleepState in IOPMLibDefs.h
 
+    /// Set by the tools in Tools/, which show the real panel but must leave this Mac's lid alone.
+    static var rehearsing = false
+
     /// nil on Macs without a lid.
     static var isClosed: Bool? {
+        if rehearsing { return false }
         let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
         guard root != 0 else { return nil }
         defer { IOObjectRelease(root) }
@@ -120,6 +125,7 @@ enum Lid {
     /// Clearing the flag with the lid shut makes the kernel sleep the Mac at once, unless an external display is in use.
     @discardableResult
     static func hold(_ on: Bool) -> Bool {
+        if rehearsing { return true }
         let port = IOPMFindPowerManagement(mach_port_t(MACH_PORT_NULL))
         guard port != 0 else { return false }
         defer { IOServiceClose(port) }

@@ -20,6 +20,8 @@ struct Intelligence {
     var ending: @Sendable (_ window: String, _ lines: [String]) async throws -> String?
     /// What a question is about.
     var topic: @Sendable (_ question: String) async throws -> Topic
+    /// A short reply to anything else, given what is true right now. It can only talk; see `goodReply`.
+    var chat: @Sendable (_ message: String, _ facts: String) async throws -> String
 
     /// nil unless this Mac has Apple Intelligence and it's turned on.
     static var onDevice: Intelligence? {
@@ -145,6 +147,23 @@ extension Intelligence {
                     """,
                 fields: [("topic", "What the question is about.", choice("Topic", Topic.allCases.map(\.rawValue)))])
             return Topic(rawValue: try answer.value(String.self, forProperty: "topic")) ?? .other
+        },
+        chat: { message, facts in
+            let answer = try await ask(
+                "True right now:\n\(facts)\n\nThe person says: \(message)",
+                instructions: """
+                    You are Caffeine, a friendly little app in a Mac's menu bar that keeps the Mac awake. Reply to the person in one or two \
+                    short, plain sentences, in their language.
+                    For anything about this Mac, use only what is listed as true right now. If it isn't listed, say you can't see that.
+                    You can only talk here. Never say that you did, started or changed something, or that you will.
+                    If they seem to want the Mac to stay awake, suggest a sentence to type, such as "stay awake for 2 hours", "until 6pm, screen off" \
+                    or "until my build ends".
+                    You can't change settings, colors, brightness, sound or anything else here. Just say so. Never say where to find something, \
+                    and never suggest typing anything but the sentences above. Small talk is fine. If they ask about something else entirely, \
+                    say you only know about keeping this Mac awake.
+                    """,
+                fields: [("reply", "One or two short sentences.", text)])
+            return try answer.value(String.self, forProperty: "reply")
         })
     }
 

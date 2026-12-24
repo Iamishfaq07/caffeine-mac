@@ -55,7 +55,10 @@ private let interpreters: Set<String> = ["node", "ruby", "perl", "java", "deno",
 private func hostsJobs(_ command: String) -> Bool {
     var words = command.split(separator: " ")
     let program = words.isEmpty ? "" : baseName(words.removeFirst()).trimmingCharacters(in: CharacterSet(charactersIn: "-:"))
-    if shells.contains(program) { return words.allSatisfy { $0.hasPrefix("-") } }      // no script, so it's a prompt
+    if shells.contains(program) {
+        // No script, so it's a prompt. Or a script on the command line, where what it runs says more than its text.
+        return words.allSatisfy { $0.hasPrefix("-") } || words.prefix { $0.hasPrefix("-") }.contains { !$0.hasPrefix("--") && $0.hasSuffix("c") }
+    }
     return ["login", "sshd", "sshd-session", "tmux", "screen", "claude", "codex", "gemini"].contains(program)
 }
 
@@ -67,6 +70,7 @@ private func isPartOfMacOS(_ command: String) -> Bool {
 /// "Final Cut Pro" for anything inside Final Cut Pro.app. Tools inside Xcode and Python's framework aren't apps.
 private func appInside(_ command: String) -> String? {
     guard command.hasPrefix("/"), let end = command.range(of: ".app/Contents/"),
+          !mentions(#"\s[-/]|[*"'=]"#, in: String(command[..<end.lowerBound])),        // an app named in a command's options
           !command[end.upperBound...].hasPrefix("Developer/") else { return nil }
     let name = command[..<end.lowerBound].split(separator: "/").last.map(String.init) ?? ""
     return name.isEmpty || name == "Python" ? nil : name
@@ -245,7 +249,7 @@ private func matches(_ pattern: String, in text: String) -> [[String]] {
     }
 }
 
-private func firstMatch(_ pattern: String, in text: String) -> [String]? { matches(pattern, in: text).first }
+func firstMatch(_ pattern: String, in text: String) -> [String]? { matches(pattern, in: text).first }
 
 func mentions(_ pattern: String, in text: String) -> Bool { firstMatch(pattern, in: text) != nil }
 
@@ -285,7 +289,10 @@ struct Picked: Equatable {
 }
 
 /// Why a sentence can't be used, in words for the person who typed it.
-struct Unclear: Error, Equatable { let text: String }
+struct Unclear: Error, Equatable {
+    let text: String
+    var isChat = false          // it wasn't about waiting at all, so answer it instead
+}
 
 struct Plan: Equatable {
     enum Wait: Equatable {
@@ -307,7 +314,7 @@ struct Plan: Equatable {
     var batteryCutoff: Int?
 
     /// Battery and lid come straight from the sentence. A wrong guess there could cost someone their work or cook their Mac.
-    init(_ picked: Picked, sentence: String, jobs: [Job], apps: [KnownApp], hasLid: Bool = true, seesProcesses: Bool = true,
+    init(_ picked: Picked, sentence: String, jobs: [Job], idle: [Job] = [], apps: [KnownApp], hasLid: Bool = true, seesProcesses: Bool = true,
          now: Date = Date(), calendar: Calendar = .current) throws {
         let text = plainWords(sentence)
         let raw = sentence.lowercased()
@@ -327,7 +334,15 @@ struct Plan: Equatable {
             screenOn = picked.screen == "on"
         }
 
-        wait = try Plan.wait(for: picked, text: text, jobs: jobs, apps: apps, seesProcesses: seesProcesses)
+        let waits = mentions(#"\b(?:until|till?|while|when|whenever|for|after|once|as long as)\b(?! (?:the |my )?lid\b)"#, in: text)
+        let stays = lidClosed && !mentions(#"\b(?:stop|off|sleep)\b"#, in: text)
+            || mentions(#"\b(?:stay|keep|awake|on|forever|always|don't sleep|never sleep|run|running)\b"#, in: text)
+            || mentions(#"\b(?:don't|do not|never)\s+(?:let|allow)\b.*\bsleep|\b(?:stop|prevent)\b.*\b(?:from )?sleeping\b"#, in: text)
+        do {
+            wait = try Plan.wait(for: picked, text: text, jobs: jobs, idle: idle, apps: apps, seesProcesses: seesProcesses)
+        } catch let unclear as Unclear {
+            throw Unclear(text: unclear.text, isChat: !waits && !stays)       // "I'm watching a movie" names no app
+        }
         // "Until the 3 hour render is done" waits for the render. The 3 hours only describe it.
         let timed = wait == nil ? sentence : sentence.replacingOccurrences(
             of: #"\b[\w.]+[ -]?(?:hours?|hrs?|h|minutes?|mins?|days?)[ -](?:long )?(?:render|export|build|video|movie|job|task|download|upload|backup|tests?|training|run|script)\b"#,
@@ -343,16 +358,17 @@ struct Plan: Equatable {
             throw Unclear(text: "I can only stop at whichever comes first. Try “until ffmpeg ends, 6pm at the latest”.")
         }
         guard end == nil, wait == nil else { return }
-        if mentions(#"^ (?:please )?(?:stop|off|turn (?:it |caffeine )?off|quit|sleep|go to sleep)\b"#, in: text) {
+        if mentions(#"^ (?:please )?(?:stop|off|turn (?:it |caffeine )?off|quit|sleep|go to sleep)\b(?!.*\b(?:from )?sleeping\b)"#, in: text) {
             throw Unclear(text: "To turn it off, click the cup.")
         }
-        if mentions(#"\b(?:until|till?|while|when|whenever|for|after|once|as long as)\b"#, in: text)
-            || !mentions(#"\b(?:stay|keep|awake|on|forever|always|don't sleep|never sleep|run|running)\b"#, in: text) {
-            throw Unclear(text: "I couldn't tell when to stop. Try “until 6pm” or “while Keynote is open”.")
+        // "Until the battery is at 20%" and "while the lid is closed" are covered by those switches.
+        if batteryCutoff != nil, mentions(#"\b(?:until|till?)\s+(?:(?:the|my|battery|charge|is|at|it|gets|reaches|hits|drops|to)\s+)*\d{1,2}\s*(?:%|per ?cent)"#, in: raw) { return }
+        if waits || !stays {
+            throw Unclear(text: "I couldn't tell when to stop. Try “until 6pm” or “while Keynote is open”.", isChat: !waits)
         }
     }
 
-    private static func wait(for picked: Picked, text: String, jobs: [Job], apps: [KnownApp], seesProcesses: Bool) throws -> Wait? {
+    private static func wait(for picked: Picked, text: String, jobs: [Job], idle: [Job], apps: [KnownApp], seesProcesses: Bool) throws -> Wait? {
         // A small model sometimes fills in a choice nobody asked for, so the sentence has to back it up.
         switch picked.waitingFor {
         case .nothing: return nil
@@ -379,10 +395,13 @@ struct Plan: Equatable {
         }
         if let name = name, let index = bestMatch(name, in: jobs.map(\.name)) { return .job(jobs[index]) }
         if let name = name, let index = bestMatch(name, in: apps.map(\.name)), apps[index].running { return .app(apps[index]) }
+        // A build does nothing itself while its compilers work, so it may look idle at this moment.
+        if let name = name, let index = bestMatch(name, in: idle.map(\.name)) { return .job(idle[index]) }
         if let name = name { return .process(name) }
         let kinds = JobKind.all.filter { mentions($0.said, in: text) }
         if let job = jobs.first(where: { job in kinds.contains { mentions($0.programs, in: job.name) } }) { return .job(job) }
         if let job = jobs.first(where: { $0.name == picked.job }) { return .job(job) }
+        if let job = idle.first(where: { job in !job.isApp && kinds.contains { mentions($0.programs, in: job.name) } }) { return .job(job) }
         throw Unclear(text: "I can't see that running. Start it first, or use its name: “until ffmpeg ends”.")
     }
 

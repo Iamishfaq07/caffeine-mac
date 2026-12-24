@@ -140,7 +140,10 @@ func clockString(_ seconds: TimeInterval) -> String {
 func commandLine(_ command: String, matches query: String) -> Bool {
     let words = command.lowercased().split(separator: " ")
     let wanted = query.lowercased().split(separator: " ")
-    guard !wanted.isEmpty, words.count >= wanted.count else { return false }
+    guard !wanted.isEmpty else { return false }
+    // `swift build` runs as `swift-build`
+    if wanted.count > 1, commandLine(command, matches: wanted.joined(separator: "-")) { return true }
+    guard words.count >= wanted.count else { return false }
     return (0...(words.count - wanted.count)).contains { start in
         zip(words[start...], wanted).allSatisfy { word, want in
             word == want || word.split(separator: "/").last == want
@@ -290,3 +293,40 @@ func sleepIsDisabled(pmsetOutput: String) -> Bool {
     }
 }
 #endif
+
+// MARK: - Coffee
+
+/// What a length of time pours. An hour awake is one shot of espresso, about 63 mg of caffeine.
+enum Coffee: String, CaseIterable {
+    case espresso, cappuccino, latte, americano
+
+    var shots: Double { self == .americano ? 2 : 1 }
+}
+
+struct Round: Equatable {
+    let coffee: Coffee
+    let cups: Double          // in quarters, or halves from 90 minutes up
+
+    init(minutes: Double) {
+        switch minutes {
+        case ..<45: coffee = .espresso
+        case ..<90: coffee = .cappuccino
+        case ..<180: coffee = .latte
+        default: coffee = .americano
+        }
+        let steps: Double = minutes < 90 ? 4 : 2
+        cups = max(0.25, (minutes / 60 / coffee.shots * steps).rounded() / steps)
+    }
+
+    var milligrams: Int { milligrams(left: 1) }
+    func milligrams(left level: Double) -> Int { Int((cups * coffee.shots * 63 * level).rounded()) }
+
+    /// How full one of the cups is. They empty one after another, the last one first.
+    func fill(ofCup index: Int, left level: Double) -> Double { min(1, max(0, cups * level - Double(index))) }
+
+    /// “4 americanos”, “1½ lattes”, “¼ espresso”
+    var name: String {
+        let whole = Int(cups), part = [0.25: "¼", 0.5: "½", 0.75: "¾"][cups - Double(whole)] ?? ""
+        return (whole > 0 ? "\(whole)" : "") + part + " " + coffee.rawValue + (cups > 1 ? "s" : "")
+    }
+}

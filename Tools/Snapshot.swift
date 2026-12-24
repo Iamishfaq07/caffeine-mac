@@ -12,7 +12,13 @@ struct Snapshot {
 
     static func main() {
         NSApplication.shared.setActivationPolicy(.accessory)
-        print("kernel accepts the lid flag: on \(Lid.hold(true)), off \(Lid.hold(false))")
+        // Not while Caffeine is really holding the lid: letting go could put this Mac to sleep.
+        if Lid.isClosed == true || UserDefaults(suiteName: "com.iamishfaq07.caffeine")?.bool(forKey: "lidHeld") == true {
+            print("skipped: the lid flag is in use")
+        } else {
+            print("kernel accepts the lid flag: on \(Lid.hold(true)), off \(Lid.hold(false))")
+        }
+        Lid.rehearsing = true
 
         for dark in [false, true] {
             let mode = dark ? "dark" : "light"
@@ -36,7 +42,7 @@ struct Snapshot {
             asked.turnOff()
 
             let limited = model(intelligence: Intelligence(understand: { _, _ in Picked(time: "until 6", waitingFor: .charger) },
-                                                           jobThatEnds: pretend.jobThatEnds, state: pretend.state, ending: pretend.ending, topic: pretend.topic))
+                                                           jobThatEnds: pretend.jobThatEnds, state: pretend.state, ending: pretend.ending, topic: pretend.topic, chat: pretend.chat))
             finish { check(await limited.submit("while the charger is connected, until 6 at the latest") == nil, "a limit becomes a plan") }
             check(limited.plan?.wait == .charger && limited.plan?.end != nil, "a wait with a limit: \(String(describing: limited.plan))")
             save(PanelView(model: limited), dark, "limit-\(mode)")
@@ -69,6 +75,12 @@ struct Snapshot {
             save(PanelView(model: offered), dark, "offer-\(mode)")
         }
         checkIntelligence()
+        let brewed = model(intelligence: pretend) { $0.begin(from: Date() - 3600, until: Date() + 7 * 3600, preset: 480) }
+        finish { _ = await brewed.submit("how much caffeine is left?") }
+        check(brewed.reply?.hasPrefix("441 of 504 mg from 4 americanos. It wears off in ") == true, "caffeine left: \(brewed.reply ?? "nothing")")
+        for minutes in [120.0, 480, 600] {
+            save(PanelView(model: model(intelligence: pretend) { $0.begin(from: Date() - minutes * 23, until: Date() + minutes * 37, preset: Int(minutes)) }), true, "coffee-\(Int(minutes))")
+        }
         for theme in Theme.allCases { save(PanelView(model: model(theme, intelligence: pretend, setUp: timer)), true, "theme-\(theme.rawValue)") }
 
         let icons = HStack(spacing: 14) {
@@ -80,8 +92,6 @@ struct Snapshot {
         save(icons, true, "menubar-dark")
         film()
 
-        // Leave the Mac as we found it: the models above really did hold the lid flag.
-        Lid.recheck()
         for suite in suites { UserDefaults.standard.removePersistentDomain(forName: suite) }
         exit(failed ? 1 : 0)
     }
@@ -106,7 +116,8 @@ struct Snapshot {
         jobThatEnds: { $0.first },
         state: { _, words in words.contains("Done") ? .finished : .working },
         ending: { _, lines in lines.last },
-        topic: { _ in .other })
+        topic: { _ in .other },
+        chat: { _, _ in "I only know about keeping this Mac awake." })
 
     /// A window that says each of these in turn, as real pictures for the real text recognition.
     static func exportWindow(_ says: [String]) -> ChosenWindow {
@@ -147,13 +158,13 @@ struct Snapshot {
         export.turnOff()
 
         let late = model(intelligence: Intelligence(understand: { _, _ in Picked(time: "until 6", waitingFor: .window) }, jobThatEnds: pretend.jobThatEnds,
-                                                    state: pretend.state, ending: pretend.ending, topic: pretend.topic), window: { exportWindow(["Exporting 41%"]) })
+                                                    state: pretend.state, ending: pretend.ending, topic: pretend.topic, chat: pretend.chat), window: { exportWindow(["Exporting 41%"]) })
         finish { _ = await late.submit("until this progress bar is done, until 6 at the latest"); _ = await late.startPlan() }
         check(late.status.isAwake && late.deadline != nil && late.detail.contains("at the latest"), "awake with a limit: \(late.detail)")
         late.checkDeadline(at: .distantFuture)
         check(late.status == .off && late.watchedWindow == nil && late.deadline == nil, "the limit ends the wait")
         let ruled = model(intelligence: Intelligence(understand: { _, _ in Picked(time: "until 6", waitingFor: .app, name: "Finder") }, jobThatEnds: pretend.jobThatEnds,
-                                                     state: pretend.state, ending: pretend.ending, topic: pretend.topic))
+                                                     state: pretend.state, ending: pretend.ending, topic: pretend.topic, chat: pretend.chat))
         finish { _ = await ruled.submit("while Finder is open, until 6 at the latest"); _ = await ruled.startPlan() }
         check(ruled.status.isAwake && ruled.watchedApps == ["com.apple.finder"], "awake while Finder is open")
         ruled.checkDeadline(at: .distantFuture)
