@@ -30,7 +30,7 @@ final class CaffeineModel: ObservableObject {
     @Published private(set) var watchedProcess: String?
     @Published private(set) var battery: Battery?
     @Published private(set) var onAC = true
-    @Published private(set) var hasLid = true
+    @Published private(set) var hasLid = !Edition.isStore
     @Published private(set) var notice: Notice?
     @Published var panelVisible = false
 
@@ -144,7 +144,7 @@ final class CaffeineModel: ObservableObject {
         apply()
         checkForStuckSleep()
         if Machine.runsFromDownload {
-            notice = Notice(symbol: "arrow.down.app", text: "Drag Caffeine to Applications, then open it from there.")
+            notice = Notice(symbol: "arrow.down.app", text: "Drag \(appName) to Applications, then open it from there.")
         }
     }
 
@@ -396,6 +396,7 @@ final class CaffeineModel: ObservableObject {
         case .on(let end): turnOn(until: end)
         case .off: turnOff()
         case .toggle: toggle()
+        case .watch where Edition.isStore: notify("The App Store edition can't wait for a process.")
         case .watch(let name):
             Task { if let problem = await watchProcess(name) { notify(problem) } }
         }
@@ -520,12 +521,12 @@ final class CaffeineModel: ObservableObject {
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             if on, SMAppService.mainApp.status == .requiresApproval {
-                notice = Notice(symbol: "gearshape", text: "Allow Caffeine in System Settings > General > Login Items.")
+                notice = Notice(symbol: "gearshape", text: "Allow \(appName) in System Settings > General > Login Items.")
                 SMAppService.openSystemSettingsLoginItems()
             }
         } catch {
             notice = Notice(symbol: "exclamationmark.triangle.fill",
-                            text: "Couldn't change Open at login. Move Caffeine to Applications and try again.", isWarning: true)
+                            text: "Couldn't change Open at login. Move \(appName) to Applications and try again.", isWarning: true)
         }
         objectWillChange.send()
     }
@@ -569,7 +570,7 @@ final class CaffeineModel: ObservableObject {
         if autoOnCharger { parts.append("charger") }
         if autoOnDisplay { parts.append("display") }
         if autoWhenBusy { parts.append("busy") }
-        guard let first = parts.first else { return "Apps, processes, charger and more" }
+        guard let first = parts.first else { return Edition.isStore ? "Apps, charger, displays and more" : "Apps, processes, charger and more" }
         return ([first.prefix(1).uppercased() + first.dropFirst()] + parts.dropFirst()).joined(separator: ", ")
     }
 
@@ -585,8 +586,8 @@ final class CaffeineModel: ObservableObject {
     private func notifyAboutPause(_ next: Status) {
         let text: String
         switch next {
-        case .paused(.lowBattery(let percent)): text = "Battery at \(percent)%. Caffeine is paused until you plug in."
-        case .paused(.heat): text = "Your Mac is too hot. Caffeine is paused until it cools down."
+        case .paused(.lowBattery(let percent)): text = "Battery at \(percent)%. \(appName) is paused until you plug in."
+        case .paused(.heat): text = "Your Mac is too hot. \(appName) is paused until it cools down."
         default: pauseNotified = false; return
         }
         if !pauseNotified { notify(text) }
@@ -596,7 +597,7 @@ final class CaffeineModel: ObservableObject {
     func notify(_ text: String) {
         guard notificationsOn else { return }
         let content = UNMutableNotificationContent()
-        content.title = "Caffeine"
+        content.title = appName
         content.body = text
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }

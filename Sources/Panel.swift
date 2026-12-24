@@ -93,7 +93,9 @@ private struct MainPage: View {
                 Text("\(battery.percent)%").font(.system(size: 11)).monospacedDigit()
             }
             Spacer()
-            FooterButton(symbol: "moon", label: "Turn the screen off now") { Machine.screenOff() }
+            if !Edition.isStore {
+                FooterButton(symbol: "moon", label: "Turn the screen off now") { Machine.screenOff() }
+            }
             FooterButton(symbol: "gearshape", label: "Settings") { open(.settings) }
             Button("Quit") { NSApp.terminate(nil) }
                 .buttonStyle(.press)
@@ -300,28 +302,7 @@ private struct AutomaticPage: View {
             .padding(9)
             .surface()
 
-            VStack(alignment: .leading, spacing: 9) {
-                HStack(spacing: 10) {
-                    Symbol("terminal")
-                    if let watched = model.watchedProcess {
-                        Text("Until “\(watched)” ends").font(.system(size: 12.5)).lineLimit(1)
-                        Spacer()
-                        Button("Stop", action: model.stopWatchingProcess).controlSize(.small)
-                    } else {
-                        TextField("Until a process ends", text: $process)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit(watch)
-                        Button("Watch", action: watch).controlSize(.small)
-                    }
-                }
-                if let problem = problem {
-                    Text(problem).font(.system(size: 11)).foregroundColor(.red)
-                } else if model.watchedProcess == nil {
-                    Text("A name like nmap or train.py, or a PID").font(.system(size: 11)).foregroundColor(.secondary)
-                }
-            }
-            .padding(9)
-            .surface()
+            if !Edition.isStore { processCard }
 
             VStack(spacing: 9) {
                 SwitchRow("powerplug", "The charger is connected", $model.autoOnCharger)
@@ -332,6 +313,31 @@ private struct AutomaticPage: View {
             .padding(9)
             .surface()
         }
+    }
+
+    private var processCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 10) {
+                Symbol("terminal")
+                if let watched = model.watchedProcess {
+                    Text("Until “\(watched)” ends").font(.system(size: 12.5)).lineLimit(1)
+                    Spacer()
+                    Button("Stop", action: model.stopWatchingProcess).controlSize(.small)
+                } else {
+                    TextField("Until a process ends", text: $process)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(watch)
+                    Button("Watch", action: watch).controlSize(.small)
+                }
+            }
+            if let problem = problem {
+                Text(problem).font(.system(size: 11)).foregroundColor(.red)
+            } else if model.watchedProcess == nil {
+                Text("A name like nmap or train.py, or a PID").font(.system(size: 11)).foregroundColor(.secondary)
+            }
+        }
+        .padding(9)
+        .surface()
     }
 
     private var addAppMenu: some View {
@@ -443,8 +449,10 @@ private struct SettingsPage: View {
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                SwitchRow(nil, "Sleep the Mac when finished", $model.sleepWhenDone)
-                    .help("When a timer or process ends, if nobody has touched the Mac for a minute.")
+                if !Edition.isStore {
+                    SwitchRow(nil, "Sleep the Mac when finished", $model.sleepWhenDone)
+                        .help("When a timer or process ends, if nobody has touched the Mac for a minute.")
+                }
             }
             .padding(10)
             .surface()
@@ -460,7 +468,7 @@ private struct SettingsPage: View {
             .surface()
 
             HStack {
-                Text("⌃⌥⌘C turns Caffeine on or off")
+                Text("⌃⌥⌘C turns \(appName) on or off")
                 Spacer()
                 if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String { Text("v\(version)") }
             }

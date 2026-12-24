@@ -63,6 +63,14 @@ jobs:
       - name: Render the panel
         run: bash Tools/snapshot.sh snapshots
 
+      - name: Build the App Store edition
+        run: |
+          mkdir edition && git archive HEAD | tar -x -C edition && cd edition && bash Store/build.sh
+          app=".build/store/Caffeine Cup.app"
+          codesign -d --entitlements - "$app" | grep -A2 app-sandbox | grep true
+          # Nothing here may use the undocumented lid call or ask for an administrator
+          ! strings -a "$app/Contents/MacOS/Caffeine" | grep -E 'disablesleep|AppleClamshellState|administrator privileges'
+
       - name: Package
         run: bash Installer/make-dmg.sh
 
