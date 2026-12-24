@@ -18,7 +18,7 @@ struct Snapshot {
             let mode = dark ? "dark" : "light"
             save(PanelView(model: model()), dark, "off-\(mode)")
             save(PanelView(model: model(setUp: timer)), dark, "timer-\(mode)")
-            save(PanelView(model: model { $0.autoOnCharger = true; $0.addApp("com.apple.finder") }, page: .automatic), dark, "automatic-\(mode)")
+            save(PanelView(model: model(setUp: { $0.autoOnCharger = true; $0.addApp("com.apple.finder") }), page: .automatic), dark, "automatic-\(mode)")
             save(PanelView(model: model(), page: .settings), dark, "settings-\(mode)")
         }
         for dark in [false, true] {
@@ -36,7 +36,7 @@ struct Snapshot {
             save(PanelView(model: watching, page: .automatic), dark, "window-\(mode)")
             watching.turnOff()
 
-            let offered = model(intelligence: pretend) { $0.offer(Job(pid: 1, name: "ffmpeg", isApp: false, cores: 4)) }
+            let offered = model(intelligence: pretend, setUp: { $0.offer(Job(pid: 1, name: "ffmpeg", isApp: false, cores: 4)) })
             save(PanelView(model: offered), dark, "offer-\(mode)")
         }
         checkIntelligence()
@@ -137,6 +137,8 @@ struct Snapshot {
                                   readBattery: { Battery(percent: 76, charging: false) },
                                   intelligence: { intelligence }, pickWindow: window, lookInterval: 0.2)
         model.theme = theme
+        // Only a real app may send notifications, and these models would try to.
+        if intelligence != nil { model.notificationsOn = false }
         setUp(model)
         model.panelVisible = true
         return model
@@ -150,7 +152,7 @@ struct Snapshot {
 
     /// A short run through the panel, one PNG per frame, for the README animation.
     static func film() {
-        let star = model { $0.panelVisible = true }
+        let star = model(setUp: { $0.panelVisible = true })
         let (window, host) = stage(PanelView(model: star), dark: true)
         let script: [Int: () -> Void] = [
             8: { star.turnOn(minutes: 60) }, 26: { star.lidMode = true }, 38: { star.turnOn(minutes: 240) },
