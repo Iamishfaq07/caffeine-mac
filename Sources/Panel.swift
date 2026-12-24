@@ -290,9 +290,12 @@ private struct DurationBar: View {
     private func submit() {
         if model.plan != nil { startPlan(); return }        // Return a second time says yes
         problem = nil
+        let asked = text
         Task {
-            problem = await model.submit(text)
-            if problem == nil, model.plan == nil, !model.thinking {
+            let answer = await model.submit(asked)
+            guard text == asked else { return }       // they kept typing, so this answer is stale
+            problem = answer
+            if problem == nil, model.plan == nil {
                 typing = false
                 text = ""
             }
