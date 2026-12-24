@@ -3,6 +3,8 @@
 #
 #   bash build.sh                 # build for this Mac
 #   UNIVERSAL=1 bash build.sh     # build for both Apple silicon and Intel
+#
+# Set SIGN_IDENTITY to a "Developer ID Application" certificate to build an app that Apple can notarize.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -40,7 +42,11 @@ fi
 
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-codesign --force --sign - "$APP"
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP"
+else
+  codesign --force --sign - "$APP"
+fi
 
 echo ""
 echo "Built $APP"
