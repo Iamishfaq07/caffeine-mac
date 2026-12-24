@@ -242,6 +242,7 @@ enum Command: Equatable {
     }
 }
 
+#if !STORE
 // MARK: - Extra lid protection
 
 /// Runs as root after one password prompt. It holds `pmset disablesleep` only while `flagPath` exists and
@@ -288,3 +289,4 @@ func sleepIsDisabled(pmsetOutput: String) -> Bool {
         return words.count >= 2 && words[0] == "SleepDisabled" && words[1] == "1"
     }
 }
+#endif

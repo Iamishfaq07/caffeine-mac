@@ -113,6 +113,7 @@ Sources/Panel.swift    the panel      Sources/Cup.swift   the cup
 Sources/Theme.swift    colors         Sources/App.swift   menu bar icon and shortcut
 Tests/main.swift       tests          test.sh             runs them
 Tools/snapshot.sh      renders the panel to PNG
+Store/                 the App Store edition, Caffeine Cup: no lid-closed mode or processes
 ```
 
 ## Contributing

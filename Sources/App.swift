@@ -10,10 +10,12 @@ import UserNotifications
 struct CaffeineMain {
     @MainActor
     static func main() {
+        #if !STORE
         let arguments = CommandLine.arguments
         if arguments.count == 3, arguments[1] == Lid.sitterArgument, let pid = pid_t(arguments[2]) {
             Lid.sitUntilExit(of: pid)
         }
+        #endif
 
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -65,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         quitSignal = source
 
         UNUserNotificationCenter.current().delegate = self
-        quitOtherCopies()
+        if !Edition.isStore { quitOtherCopies() }
         model.start()
         started = true
         open(earlyLinks)
@@ -84,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             if let command = Command(url: link) {
                 model.perform(command)
             } else {
-                model.notify("Caffeine doesn't understand \(link.absoluteString.prefix(80))")
+                model.notify("\(appName) doesn't understand \(link.absoluteString.prefix(80))")
             }
         }
     }
@@ -125,9 +127,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     private func updateIcon() {
         guard let button = statusItem.button else { return }
         button.appearsDisabled = model.status.isPaused
-        button.toolTip = "Caffeine: \(model.title). \(model.detail)"
+        button.toolTip = "\(appName): \(model.title). \(model.detail)"
             + (model.clickToToggle ? "\nClick to turn \(model.status == .off ? "on" : "off"), right-click for the panel" : "")
-        button.setAccessibilityLabel("Caffeine, \(model.title). \(model.detail)")
+        button.setAccessibilityLabel("\(appName), \(model.title). \(model.detail)")
 
         if model.showCountdown, model.status.isAwake, model.userOn, let end = model.endDate {
             button.title = " " + shortRemaining(end.timeIntervalSinceNow)
@@ -174,7 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             return
         }
         let name = model.iconStyle.symbol + (on ? ".fill" : "")
-        let symbol = NSImage(systemSymbolName: name, accessibilityDescription: "Caffeine")
+        let symbol = NSImage(systemSymbolName: name, accessibilityDescription: appName)
         if let tint = tint, let colored = symbol?.withSymbolConfiguration(.init(paletteColors: [tint])) {
             colored.isTemplate = false
             statusItem.button?.image = colored

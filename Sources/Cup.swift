@@ -154,7 +154,7 @@ enum MenuCup {
             return true
         }
         image.isTemplate = tint == nil
-        image.accessibilityDescription = "Caffeine"
+        image.accessibilityDescription = appName
         return image
     }
 }

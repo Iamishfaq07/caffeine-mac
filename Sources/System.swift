@@ -4,6 +4,21 @@ import AppKit
 import IOKit.ps
 import IOKit.pwr_mgt
 
+// MARK: - Edition
+
+/// The App Store edition (`-D STORE`, see Store/build.sh) runs in Apple's sandbox, so it has no lid-closed mode,
+/// can't see other processes, and doesn't put the Mac or its screen to sleep.
+enum Edition {
+    #if STORE
+    static let isStore = true
+    #else
+    static let isStore = false
+    #endif
+}
+
+let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+    ?? (Edition.isStore ? "Caffeine Cup" : "Caffeine")
+
 // MARK: - Idle sleep
 
 /// One IOKit power assertion, the mechanism `caffeinate` uses.
@@ -17,7 +32,7 @@ final class PowerAssertion {
         if on, id == 0 {
             var new: IOPMAssertionID = 0
             if IOPMAssertionCreateWithName(type as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                           "Caffeine is keeping this Mac awake" as CFString, &new) == kIOReturnSuccess {
+                                           "\(appName) is keeping this Mac awake" as CFString, &new) == kIOReturnSuccess {
                 id = new
             }
         } else if !on, id != 0 {
@@ -29,6 +44,20 @@ final class PowerAssertion {
 
 // MARK: - Lid sleep
 
+#if STORE
+/// Acts like a Mac without a lid.
+enum Lid {
+    static let isClosed: Bool? = nil
+    static let isDocked = false
+    static func recheck() {}
+    static func startSitter() -> Process? { nil }
+    @discardableResult static func hold(_ on: Bool) -> Bool { false }
+    static func setGuardFlag(_ on: Bool) {}
+    static func startGuard() async -> Bool { false }
+    static func sleepDisabledSystemWide() async -> Bool { false }
+    static func restoreSystemSleep() async -> Bool { false }
+}
+#else
 /// Idle assertions never stop lid sleep: the kernel decides that in `IOPMrootDomain::shouldSleepOnClamshellClosed()`.
 ///
 /// `hold` sets the kernel's "ignore the lid" flag (`kPMSetClamshellSleepState`), which needs no password. macOS's
@@ -131,6 +160,8 @@ enum Lid {
         await run("/usr/bin/osascript", ["-e", adminAppleScript(command, prompt: prompt)]).status == 0
     }
 }
+
+#endif
 
 // MARK: - Power, heat, displays
 
