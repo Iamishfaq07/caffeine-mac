@@ -1,3 +1,9 @@
+## Caffeine v2.0.1
+
+- Easier to install: double-click `Caffeine.dmg` and drag Caffeine onto Applications.
+
+**Install:** the app isn't notarized, so the first time macOS blocks it: open **System Settings > Privacy & Security** and choose **Open Anyway**.
+
 ## Caffeine v2.0.0
 
 **Lid closed, fixed**

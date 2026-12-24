@@ -1,5 +1,6 @@
 Caffeine.app/
 .build/
 *.zip
+*.dmg
 .DS_Store
 xcuserdata/

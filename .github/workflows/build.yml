@@ -52,14 +52,20 @@ jobs:
         run: bash Tools/snapshot.sh snapshots
 
       - name: Package
-        run: ditto -c -k --keepParent Caffeine.app Caffeine.zip
+        run: bash Installer/make-dmg.sh
 
       - uses: actions/upload-artifact@v4
         with:
           name: Caffeine
-          path: Caffeine.zip
+          path: Caffeine.dmg
 
       - uses: actions/upload-artifact@v4
         with:
           name: snapshots
           path: snapshots
+
+      - name: TEMP picture of the installer window
+        run: |
+          open Caffeine.dmg; sleep 8
+          screencapture -x shot.png && sips -Z 1400 shot.png >/dev/null
+          echo BEGINSHOT; base64 -i shot.png | fold -w 200; echo ENDSHOT
