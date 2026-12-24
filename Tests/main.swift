@@ -134,7 +134,9 @@ let spokenTimes: [(String, Double)] = [("till 6", 360.0), ("until 6pm", 360), ("
                      ("for an hour and a half", 90), ("two and a half hours", 150), ("for 1 hour 30 minutes", 90), ("1h30m", 90),
                      ("for forty-five minutes", 45), ("a couple of hours", 120), ("for 90 more minutes", 90), ("3 quarters of nothing for 5 min", 5),
                      ("for three quarters of an hour", 45), ("for a day", 1440), ("until 6 but stop at 20% battery", 360),
-                     ("the call is at 14:00", 120)]
+                     ("the call is at 14:00", 120), ("give me another hour and a half", 90), ("for the next hour and a half", 90),
+                     ("hour and a half", 90), ("2 hours and a half", 150), ("an hour and a quarter", 75), ("another two and a half hours", 150),
+                     ("another hour", 60), ("no later than 6", 360), ("6 at the latest", 360), ("6:30 pm at the latest", 390), ("not past 9", 540)]
 for (text, want) in spokenTimes {
     expect(spoken(text) == want, "\"\(text)\" should be \(want) minutes, got \(String(describing: spoken(text)))")
 }
@@ -174,7 +176,7 @@ expect(Array(jobNames.prefix(2)) == ["swift build", "Final Cut Pro"], "one job p
 expect(jobs[0].pid == 200 && !jobs[0].isApp && abs(jobs[0].cores - 1.965) < 0.001, "a build counts its compilers")
 expect(jobs[1].pid == 400 && jobs[1].isApp && abs(jobs[1].cores - 1.8) < 0.001, "an app counts its helpers")
 expect(jobNames.contains("Python train.py") && jobNames.contains("backup.sh") && jobNames.contains("xcodebuild"), "names: \(jobNames)")
-expect(jobNames.contains("node npm run") && jobNames.contains("cargo test"), "names: \(jobNames)")
+expect(jobNames.contains("npm run dev") && jobNames.contains("cargo test"), "names: \(jobNames)")
 expect(!jobNames.contains { ["WindowServer", "mds_stores", "-zsh", "zsh", "claude", "Caffeine", "ps", "login", "launchd"].contains($0) }, "nothing of macOS's or ours: \(jobNames)")
 expect(runningJobs("garbage\n1 2\n", ignoring: 1).isEmpty && runningJobs("5 6 1.0 a\n6 5 1.0 b", ignoring: 1).isEmpty, "odd input is harmless")
 
@@ -230,12 +232,61 @@ expect(plan("I'm closing the lid, stay awake for 3 hours")?.lidClosed == true, "
 expect(plan("stay awake for 3 hours, stop when battery is below 30 percent")?.batteryCutoff == 30, "battery in words")
 expect(plan("stay awake for 3 hours, 5% battery")?.batteryCutoff == 5 && plan("for 3 hours, battery 0%")?.batteryCutoff == nil, "battery limits have limits")
 expect(plan("until the export is 50% done or 3 hours")?.batteryCutoff == nil, "50% of something else isn't the battery")
-expect(problem("until 6 or until ffmpeg ends", Picked(time: "until 6", waitingFor: .job, name: "ffmpeg"))?.contains("Pick one") == true, "two ends")
+
+// A time and something to wait for: whichever comes first
+let build6 = Picked(time: "none", waitingFor: .job, name: "my build", job: "swift build")
+for sentence in ["until my build finishes, 6pm at the latest", "until my build finishes, 6 at the latest", "until my build is done but no later than 6",
+                 "until my build finishes or 6pm, whichever comes first", "until my build ends, but stop at 6pm", "until my build ends or for 6 hours at most"] {
+    let both = plan(sentence, build6)
+    expect(both?.wait == .job(jobs[0]) && both?.end == noon + 6 * 3600, "\"\(sentence)\": \(String(describing: both))")
+}
+p = plan("until 6 or until ffmpeg ends", Picked(time: "until 6", waitingFor: .job, name: "ffmpeg"))
+expect(p?.wait == .process("ffmpeg") && p?.end == noon + 6 * 3600, "two ends")
+expect(p?.lines(now: noon, calendar: utc).count == 2 && p?.lines(now: noon, calendar: utc)[1].text.contains("whichever comes first") == true, "says that the first one counts")
+p = plan("while Keynote is open, until 6 at the latest", Picked(time: "until 6", waitingFor: .app, name: "Keynote"))
+expect(p?.wait == .app(apps[3]) && p?.end == noon + 6 * 3600, "an app with a limit")
+expect(plan("until the 3 hour render is done", Picked(waitingFor: .job, name: "render", job: "Final Cut Pro"))?.end == nil, "a 3 hour render isn't a limit")
+expect(plan("until the 3 hour render is done, but stop at 20% battery", Picked(time: "3 hour", waitingFor: .job, name: "render", job: "Final Cut Pro"))?.end == nil,
+       "still not a limit when the model says it is")
+expect(plan("stay awake for my 2 hour meeting")?.end == noon + 7200, "a 2 hour meeting takes 2 hours")
+expect(plan("until my build finishes", build6)?.end == nil, "no limit unless they say one")
+for later in ["until my build finishes and at least until 6", "until 6 or my build finishes, whichever is later"] {
+    expect(problem(later, Picked(time: "until 6", waitingFor: .job, name: "my build", job: "swift build"))?.contains("first") == true, "\"\(later)\" is refused")
+}
 expect(problem("until my laundry is done")?.contains("when to stop") == true, "no idea when to stop")
 expect(problem("let my mac sleep") != nil && problem("asdf") != nil && problem("") != nil, "not a request to stay awake")
 expect(problem("turn off")?.contains("click the cup") == true && plan("turn off in 2 hours")?.end == noon + 7200, "off now, and off later")
-expect(problem("until my build finishes", Picked(waitingFor: .job, name: "build", job: "none"))?.contains("can't see") == true, "a build that isn't running")
-expect(problem("until my build finishes", Picked(waitingFor: .job, job: "invented"))?.contains("can't see") == true, "a job the model made up")
+expect(problem("until my download finishes", Picked(waitingFor: .job, name: "download", job: "none"))?.contains("can't see") == true, "a download that isn't running")
+expect(problem("until my download finishes", Picked(waitingFor: .job, job: "invented"))?.contains("can't see") == true, "a job the model made up")
+expect(problem("until the video conversion is done", Picked(waitingFor: .job, name: "video conversion", job: "none"))?.contains("“video conversion”") != true,
+       "a kind of work isn't a program's name")
+expect(plan("until my build finishes, screen off", Picked(waitingFor: .job, name: "my build", job: "none", screen: "off"))?.wait == .job(jobs[0]), "finds the build when the model can't")
+expect(plan("until my build finishes", Picked(waitingFor: .job, name: "none", job: "Final Cut Pro"))?.wait == .job(jobs[0]), "a build isn't a video editor")
+expect(plan("until training is done", Picked(waitingFor: .job, name: "training", job: "none"))?.wait == .job(jobs.first { $0.name == "Python train.py" }!), "finds the training run")
+expect(plan("until the tests pass", Picked(waitingFor: .job, name: "tests", job: "none"))?.wait == .job(jobs.first { $0.name == "cargo test" }!), "finds the tests")
+expect(plan("until the backup is done", Picked(waitingFor: .job, name: "backup", job: "none"))?.wait == .job(jobs.first { $0.name == "backup.sh" }!), "finds the backup")
+let converting = [Job(pid: 1, name: "ffmpeg", isApp: false, cores: 1), Job(pid: 2, name: "swift build", isApp: false, cores: 3)]
+expect((try? Plan(Picked(waitingFor: .job, name: "video conversion", job: "none"), sentence: "until the video conversion is done", jobs: converting, apps: apps))?.wait
+       == .job(converting[0]), "finds the conversion, not the busiest job")
+
+// The screen: plain words beat the model
+for off in ["for 3 hours but let the display sleep", "for 3 hours, the screen can go dark", "for 3 hours, let the screen turn off",
+            "for 3 hours, don't sleep, screen off", "for 3 hours, don't sleep with the screen off"] {
+    expect(plan(off, Picked(screen: "on"))?.screenOn == false, "\"\(off)\" lets the screen turn off")
+}
+for on in ["for 3 hours, keep the screen on", "for 3 hours and don't let the screen sleep", "for 3 hours, never turn off the display",
+           "for 3 hours without the screen going dark"] {
+    expect(plan(on, Picked(screen: "off"))?.screenOn == true, "\"\(on)\" keeps the screen on")
+}
+expect(plan("while my external monitor is connected", Picked(waitingFor: .display, screen: "on"))?.screenOn == nil, "a monitor to wait for isn't a screen setting")
+
+// Which jobs may end by themselves
+for name in ["node npm run dev", "npm run dev", "python3 http.server", "redis-server", "cargo watch", "node npm start", "python3 manage.py runserver", "docker compose up"] {
+    expect(!mayEnd(name), "\(name) never ends by itself")
+}
+for name in ["swift build", "ffmpeg", "node vite build", "cargo test", "python3 train.py", "Final Cut Pro", "Compressor", "npm run build"] {
+    expect(mayEnd(name), "\(name) may end")
+}
 expect(problem("while Photoshop is open", Picked(waitingFor: .app, name: "Photoshop"))?.contains("Photoshop") == true, "an app that isn't there")
 expect(problem("while Photoshop is open", Picked(waitingFor: .app, name: "Keynote")) != nil, "an app nobody named")
 expect(problem("till 6 with the lid closed", hasLid: false)?.contains("Lid") == true, "no lid")
@@ -243,6 +294,10 @@ expect(problem("until ffmpeg ends", Picked(waitingFor: .job, name: "ffmpeg"), se
 expect(plan("for 2 hours, screen off", Picked(screen: "off"))?.changesSettings == true && plan("for 2 hours")?.changesSettings == false, "says when it changes settings")
 expect(bestMatch("chrome", in: apps.map(\.name)) == 2 && bestMatch("code", in: apps.map(\.name)) == 5 && bestMatch("finalcut", in: ["Finder", "Final Cut"]) == 1, "app names")
 expect(bestMatch("cut", in: ["Shortcuts"]) == nil && bestMatch("", in: ["A"]) == nil, "whole words only")
+
+expect(plan("until this progress bar is done", Picked(waitingFor: .job, name: "none", job: "none"))?.wait == .window, "a progress bar is something to look at")
+expect(plan("give me another hour and a half", Picked(time: "another hour and a half", waitingFor: .job))?.end == noon + 5400, "a time the model took for a job")
+expect(plan("until the training run is over or it's 11pm", Picked(time: "11pm", waitingFor: .job, name: "training run"))?.wait == .job(jobs.first { $0.name == "Python train.py" }!), "a training run")
 
 // Watching a window
 func look(_ text: String, _ shade: UInt8 = 0) -> Look { Look(text: text, picture: [UInt8](repeating: shade, count: 64)) }
@@ -285,6 +340,74 @@ expect(w.missed(at: noon + 7380, gone: true) == .done(.closed), "closed")
 expect(w.missed(at: noon + WindowWatch.limit, gone: false) == .done(.tooLong) && w.saw(look("50%"), at: noon + WindowWatch.limit) == .done(.tooLong), "never longer than 12 hours")
 expect(shortened("abc") == "abc" && shortened(String(repeating: "a", count: 9000) + "END").hasSuffix("END"), "keeps the end of a long log")
 expect(shortened(String(repeating: "a", count: 9000)).count < 2500, "long text is cut")
+
+// What the words in a window say for themselves
+for over in ["error: build failed\nme@mac project %", "** BUILD FAILED **\nme@mac app $", "make: *** [all] Error 2\n~/code ❯", "Build complete! (9.1s)\nme@mac project %"] {
+    expect(checked(.unclear, words: over) == .finished && checked(.working, words: over) == .finished, "back at a prompt: \(over)")
+}
+for running in ["error: retrying\nDownloading 47 %", "error: 1 file skipped\nCopying 12 of 90", "Compiling Orbit (214/902)", "me@mac project %", "2 tests failed so far\n88%"] {
+    expect(checked(.working, words: running) == .working, "not over: \(running)")
+}
+expect(checked(.unclear, words: "Milk\nEggs") == .unclear, "leaves the rest to the model")
+
+// How it went
+let log = "me@mac app % make test\nCompiling 3 files\nerror: no such module 'Foo'\nBUILD FAILED, 2 errors\n\nme@mac app %"
+expect(endingLines(log) == ["Compiling 3 files", "error: no such module 'Foo'", "BUILD FAILED, 2 errors"], "real lines, no prompts: \(endingLines(log))")
+expect(endingLines("100%\n---\n" + String(repeating: "x", count: 200)).isEmpty, "nothing worth quoting")
+expect(endingLines((1...40).map { "line number \($0)" }.joined(separator: "\n")).last == "line number 40"
+       && endingLines((1...40).map { "line number \($0)" }.joined(separator: "\n")).count == 10, "the last ten")
+for bad in ["BUILD FAILED, 2 errors", "error: no such module", "1 failed, 41 passed", "Export canceled", "Couldn't save the file"] { expect(saysItFailed(bad), "\(bad) failed") }
+for good in ["Build complete! (9.1s)", "0 errors, 0 warnings", "Finished with no errors", "41 passed, 0 failed", "Errors: 0", "Completed without errors"] {
+    expect(!saysItFailed(good), "\(good) didn't fail")
+}
+expect(endingText("Terminal", line: "BUILD FAILED, 2 errors", at: noon) == "“Terminal” looks like it failed at \(clockTime(noon)): “BUILD FAILED, 2 errors”.", "failed")
+expect(endingText("HandBrake", line: "Work Complete", at: noon) == "“HandBrake” looked finished at \(clockTime(noon)): “Work Complete”.", "finished")
+expect(endingText("HandBrake", line: nil, at: noon) == "“HandBrake” looked finished at \(clockTime(noon)).", "nothing to quote")
+w = WindowWatch(now: noon)
+_ = w.saw(look("Done"), at: noon + 60); _ = w.heard(.finished); _ = w.saw(look("Done"), at: noon + 120)
+expect(w.finishedAt == noon + 60, "finished when it first looked finished")
+w = WindowWatch(now: noon)
+_ = w.saw(look("Done"), at: noon + 60); _ = w.heard(.finished); _ = w.saw(look("50%"), at: noon + 120); _ = w.heard(.working)
+expect(w.finishedAt == nil, "not finished after all")
+
+// Questions
+for question in ["why is my mac still awake?", "why won't it sleep", "did my mac sleep last night?", "how long is left", "When will it stop?", "what is keeping my mac awake",
+                 "tell me why caffeine stopped", "is anything keeping it awake?", "has it slept today"] {
+    expect(isQuestion(question), "\(question) is a question")
+}
+for request in ["can you stay awake till 6?", "could you keep going for an hour?", "when I'm plugged in", "do not sleep until 5", "until my build finishes", "how about until 6?",
+                "stay awake", "while Keynote is open", "", "what about 2 hours"] {
+    expect(!isQuestion(request), "\(request) is a request")
+}
+let topics: [(String, Topic)] = [
+    ("why is my mac still awake?", .awake), ("why won't my mac sleep", .awake), ("what is keeping it awake", .awake), ("why didn't it sleep last night", .awake),
+    ("did my mac sleep last night?", .slept), ("did it stay awake overnight", .slept), ("why did my mac go to sleep", .slept), ("how long did it sleep", .slept),
+    ("how long is left?", .ending), ("when will it sleep", .ending), ("when does it stop", .ending),
+    ("why did caffeine stop", .stopped), ("why is it paused", .stopped), ("did my build finish", .stopped), ("what happened to my export?", .stopped), ("what is the weather", .other),
+]
+for (question, want) in topics { expect(guessTopic(question) == want, "\(question): \(guessTopic(question))") }
+
+let history = """
+    2026-06-14 23:00:00 +0000 Sleep               \tEntering Sleep state due to 'Clamshell Sleep':TCPKeepAlive=active Using Batt (Charge:40%) 115 secs
+    2026-06-14 23:00:01 +0000 Wake Requests       \t[process=dasd request=SleepService deltaSecs=1044]
+    2026-06-15 01:00:00 +0000 DarkWake            \tDarkWake from Deep Idle [CDNP] : due to wifibt Using BATT (Charge:40%) 46 secs
+    2026-06-15 01:00:46 +0000 Sleep               \tEntering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt 434 secs
+    2026-06-15 07:00:00 +0000 Wake                \tWake from Deep Idle [CDNVA] : due to lid Using BATT (Charge:40%)
+    2026-06-15 07:05:00 +0000 Assertions          \tPID 1 Created Sleep 'nonsense'
+    2026-06-15 10:00:00 +0000 Sleep               \tEntering Sleep state due to 'Idle Sleep':TCPKeepAlive=active Using AC 60 secs
+    2026-06-15 10:30:00 +0000 Wake                \tWake from Deep Idle
+    """
+let day = utc.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 12))!
+let spans = sleepSpans(history)
+expect(spans == [SleepSpan(from: day - 13 * 3600, to: day - 5 * 3600, why: "the lid was closed"), SleepSpan(from: day - 2 * 3600, to: day - 1.5 * 3600, why: "nobody was using it")],
+       "dark wakes don't count: \(spans)")
+expect(sleepSpans("junk\n\n2026-13-99 Sleep").isEmpty, "odd history is harmless")
+let night = sleepAnswer("did it sleep last night?", spans, now: day, calendar: utc)
+expect(night == "Your Mac slept last night, from \(clockTime(day - 13 * 3600)) to \(clockTime(day - 5 * 3600)), because the lid was closed.", night)
+let whole = sleepAnswer("has it slept?", spans, now: day, calendar: utc)
+expect(whole.hasPrefix("Your Mac slept 2 times in the last 24 hours, 8h 30m in all. The longest was from"), whole)
+expect(sleepAnswer("did it sleep today?", [], now: day, calendar: utc) == "Your Mac hasn't slept today.", "no sleep")
+expect(sleepAnswer("did it sleep yesterday?", [spans[1]], now: day, calendar: utc) == "Your Mac didn't sleep yesterday.", "another day")
 
 // Admin prompt
 expect(shellQuoted("it's") == #"'it'\''s'"#, "shell quoting")

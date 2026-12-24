@@ -276,6 +276,40 @@ func currentJobs() async -> [Job]? {
     return runningJobs(list.output, ignoring: getpid())
 }
 
+/// Other programs that keep this Mac from sleeping right now.
+func othersKeepingAwake() -> [String] {
+    var found: Unmanaged<CFDictionary>?
+    guard IOPMCopyAssertionsByProcess(&found) == kIOReturnSuccess,
+          let all = found?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return [] }
+    let kinds = [kIOPMAssertionTypePreventUserIdleSystemSleep, kIOPMAssertionTypePreventSystemSleep, kIOPMAssertionTypePreventUserIdleDisplaySleep,
+                 kIOPMAssertionTypeNoIdleSleep, kIOPMAssertionTypeNoDisplaySleep]
+    var names = Set<String>()
+    for (pid, held) in all where pid.int32Value != getpid() {
+        guard let holding = held.first(where: { kinds.contains($0[kIOPMAssertionTypeKey] as? String ?? "") && ($0[kIOPMAssertionLevelKey] as? Int ?? 0) > 0 }) else { continue }
+        let name = holding["Process Name"] as? String ?? ""
+        if let app = NSRunningApplication(processIdentifier: pid.int32Value), app.activationPolicy != .prohibited {
+            names.insert(app.localizedName ?? name)
+        } else if name == "coreaudiod" {
+            names.insert("something playing sound")
+        } else if !name.isEmpty, name == "caffeinate" || !name.hasSuffix("d") {
+            names.insert(name)          // the rest are macOS's own daemons, which hold on for a moment while someone uses the Mac
+        }
+    }
+    return names.sorted()
+}
+
+#if STORE
+/// The sandbox hides the history.
+func sleepHistory() async -> [SleepSpan]? { nil }
+#else
+/// When the Mac slept lately, from macOS's own log. nil means we couldn't look.
+func sleepHistory() async -> [SleepSpan]? {
+    let log = await run("/bin/sh", ["-c", "/usr/bin/pmset -g log | /usr/bin/grep -E '^[0-9: +-]+ (Sleep|Wake|Start) +\t'"])
+    guard log.status == 0, !log.output.isEmpty else { return nil }
+    return sleepSpans(log.output)
+}
+#endif
+
 /// Every app on this Mac that a person might name.
 @MainActor
 func knownApps() -> [KnownApp] {

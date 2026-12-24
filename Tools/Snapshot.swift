@@ -17,19 +17,48 @@ struct Snapshot {
         for dark in [false, true] {
             let mode = dark ? "dark" : "light"
             save(PanelView(model: model()), dark, "off-\(mode)")
-            save(PanelView(model: model(setUp: timer)), dark, "timer-\(mode)")
+            save(PanelView(model: model(intelligence: pretend, setUp: timer)), dark, "timer-\(mode)")
             save(PanelView(model: model { $0.autoOnCharger = true; $0.addApp("com.apple.finder") }, page: .automatic), dark, "automatic-\(mode)")
             save(PanelView(model: model(), page: .settings), dark, "settings-\(mode)")
         }
         for dark in [false, true] {
             let mode = dark ? "dark" : "light"
             let asked = model(intelligence: pretend)
-            finish { check(await asked.submit("Keep going till 6 with the lid closed, but stop at 20% battery") == nil, "a sentence becomes a plan") }
-            check(asked.plan?.lidClosed == true && asked.plan?.batteryCutoff == 20 && asked.status == .off, "nothing starts before a yes")
+            let sentence = Edition.isStore ? "till 6, stop at 20% battery" : "till 6, lid closed, stop at 20% battery"
+            finish { check(await asked.submit(sentence) == nil, "a sentence becomes a plan") }
+            check(asked.plan?.lidClosed == !Edition.isStore && asked.plan?.batteryCutoff == 20 && asked.status == .off, "nothing starts before a yes")
+            asked.asking = sentence
+            RunLoop.main.run(until: Date() + 0.05)
+            finish { _ = await asked.submit(asked.asking) }
             save(PanelView(model: asked), dark, "plan-\(mode)")
             finish { check(await asked.startPlan() == nil, "the plan starts") }
-            check(asked.lidMode && asked.batteryCutoff == 20 && asked.endDate != nil && asked.status.isAwake, "the plan does what it says")
+            check(asked.lidMode == !Edition.isStore && asked.batteryCutoff == 20 && asked.endDate != nil && asked.status.isAwake, "the plan does what it says")
             asked.turnOff()
+
+            let limited = model(intelligence: Intelligence(understand: { _, _ in Picked(time: "until 6", waitingFor: .charger) },
+                                                           jobThatEnds: pretend.jobThatEnds, state: pretend.state, ending: pretend.ending, topic: pretend.topic))
+            finish { check(await limited.submit("while the charger is connected, until 6 at the latest") == nil, "a limit becomes a plan") }
+            check(limited.plan?.wait == .charger && limited.plan?.end != nil, "a wait with a limit: \(String(describing: limited.plan))")
+            save(PanelView(model: limited), dark, "limit-\(mode)")
+            finish { _ = await limited.startPlan() }
+            check(limited.autoOnCharger && limited.deadline != nil, "the rule is on until the limit")
+            limited.turnOff()
+            check(!limited.autoOnCharger && limited.deadline == nil, "turning off takes the borrowed rule with it")
+            limited.autoOnCharger = true
+            finish { _ = await limited.submit("while the charger is connected, until 6 at the latest"); _ = await limited.startPlan() }
+            limited.checkDeadline()
+            check(limited.deadline != nil, "the limit isn't reached yet")
+            limited.shutdown()
+            check(limited.autoOnCharger && limited.deadline == nil, "the user's own rule stays")
+
+            let curious = model(intelligence: pretend, setUp: timer)
+            finish { check(await curious.submit("did my Mac sleep last night?") == nil, "takes a question") }
+            check(curious.plan == nil && curious.reply?.contains("sle") == true, "answers it: \(curious.reply ?? "nothing")")
+            save(PanelView(model: curious), dark, "reply-\(mode)")
+            for question in ["why is my mac awake?", "how long is left?", "why did it stop?", "what is the weather?"] {
+                finish { _ = await curious.submit(question) }
+                check(curious.reply?.isEmpty == false, "\(question) \(curious.reply ?? "nothing")")
+            }
 
             let watching = model(intelligence: pretend, window: { exportWindow(["Exporting 41%"]) }) { $0.spotJobs = true }
             finish { check(await watching.watchWindow() == nil, "watches a window") }
@@ -40,7 +69,7 @@ struct Snapshot {
             save(PanelView(model: offered), dark, "offer-\(mode)")
         }
         checkIntelligence()
-        for theme in Theme.allCases { save(PanelView(model: model(theme, setUp: timer)), true, "theme-\(theme.rawValue)") }
+        for theme in Theme.allCases { save(PanelView(model: model(theme, intelligence: pretend, setUp: timer)), true, "theme-\(theme.rawValue)") }
 
         let icons = HStack(spacing: 14) {
             ForEach([0, 0.3, 0.65, 1], id: \.self) { level in
@@ -75,7 +104,9 @@ struct Snapshot {
     static let pretend = Intelligence(
         understand: { _, _ in Picked(time: "till 6") },
         jobThatEnds: { $0.first },
-        state: { _, words in words.contains("Done") ? .finished : .working })
+        state: { _, words in words.contains("Done") ? .finished : .working },
+        ending: { _, lines in lines.last },
+        topic: { _ in .other })
 
     /// A window that says each of these in turn, as real pictures for the real text recognition.
     static func exportWindow(_ says: [String]) -> ChosenWindow {
@@ -109,6 +140,24 @@ struct Snapshot {
         let deadline = Date() + 20
         while export.status != .off, Date() < deadline { RunLoop.main.run(until: Date() + 0.05) }
         check(export.status == .off && export.watchedWindow == nil, "off when the export is done")
+        check(export.notice?.text.contains("“Done”") == true && export.notice?.isWarning == false, "says how it went: \(export.notice?.text ?? "nothing")")
+        save(PanelView(model: export), true, "ending-dark")
+        export.turnOn(minutes: 60)
+        check(export.notice == nil, "old news goes when something new starts")
+        export.turnOff()
+
+        let late = model(intelligence: Intelligence(understand: { _, _ in Picked(time: "until 6", waitingFor: .window) }, jobThatEnds: pretend.jobThatEnds,
+                                                    state: pretend.state, ending: pretend.ending, topic: pretend.topic), window: { exportWindow(["Exporting 41%"]) })
+        finish { _ = await late.submit("until this progress bar is done, until 6 at the latest"); _ = await late.startPlan() }
+        check(late.status.isAwake && late.deadline != nil && late.detail.contains("at the latest"), "awake with a limit: \(late.detail)")
+        late.checkDeadline(at: .distantFuture)
+        check(late.status == .off && late.watchedWindow == nil && late.deadline == nil, "the limit ends the wait")
+        let ruled = model(intelligence: Intelligence(understand: { _, _ in Picked(time: "until 6", waitingFor: .app, name: "Finder") }, jobThatEnds: pretend.jobThatEnds,
+                                                     state: pretend.state, ending: pretend.ending, topic: pretend.topic))
+        finish { _ = await ruled.submit("while Finder is open, until 6 at the latest"); _ = await ruled.startPlan() }
+        check(ruled.status.isAwake && ruled.watchedApps == ["com.apple.finder"], "awake while Finder is open")
+        ruled.checkDeadline(at: .distantFuture)
+        check(ruled.status == .off && ruled.watchedApps.isEmpty, "the limit takes the borrowed rule with it")
 
         let names = knownApps().map(\.name)
         check(names.contains("TextEdit") && names.contains("Finder"), "finds apps (\(names.count))")
@@ -129,13 +178,19 @@ struct Snapshot {
         check(over, "the job is over once it ends")
     }
 
+    /// One night with the lid closed, for the pictures.
+    static var sleeps: [SleepSpan] {
+        let today = Calendar.current.startOfDay(for: Date())
+        return [SleepSpan(from: today - 3480, to: today + 7.25 * 3600, why: "the lid was closed")]
+    }
+
     static func model(_ theme: Theme = .matcha, intelligence: Intelligence? = nil,
                       window: @escaping () async throws -> ChosenWindow? = { nil }, setUp: (CaffeineModel) -> Void = { _ in }) -> CaffeineModel {
         let suite = "snapshot-\(UUID().uuidString)"
         suites.append(suite)
         let model = CaffeineModel(defaults: UserDefaults(suiteName: suite)!,
                                   readBattery: { Battery(percent: 76, charging: false) },
-                                  intelligence: { intelligence }, pickWindow: window, lookInterval: 0.2)
+                                  intelligence: { intelligence }, pickWindow: window, lookInterval: 0.2, sleeps: { sleeps })
         model.theme = theme
         setUp(model)
         model.panelVisible = true
@@ -150,14 +205,20 @@ struct Snapshot {
 
     /// A short run through the panel, one PNG per frame, for the README animation.
     static func film() {
-        let star = model { $0.panelVisible = true }
-        let (window, host) = stage(PanelView(model: star), dark: true)
-        let script: [Int: () -> Void] = [
-            8: { star.turnOn(minutes: 60) }, 26: { star.lidMode = true }, 38: { star.turnOn(minutes: 240) },
-            50: { withAnimation { star.theme = .blueberry } }, 60: { withAnimation { star.theme = .cherry } },
-            70: { withAnimation { star.theme = .matcha } }, 80: { star.turnOff(); star.lidMode = false },
+        let star = model(intelligence: pretend)
+        let (window, host) = stage(PanelView(model: star), dark: true, height: 520)
+        func ask(_ text: String, at start: Int) -> [Int: () -> Void] {
+            var steps: [Int: () -> Void] = [:]
+            for (i, end) in text.indices.enumerated() { steps[start + i] = { star.asking = String(text[...end]) } }
+            steps[start + text.count + 3] = { Task { _ = await star.submit(text) } }
+            return steps
+        }
+        var script: [Int: () -> Void] = [
+            78: { Task { _ = await star.startPlan(); star.asking = "" } }, 146: { star.asking = "" }, 152: { star.turnOff(); star.lidMode = false },
         ]
-        for frame in 0..<92 {
+        script.merge(ask("till 6, lid closed, stop at 20% battery", at: 6)) { old, _ in old }
+        script.merge(ask("did my Mac sleep last night?", at: 90)) { old, _ in old }
+        for frame in 0..<160 {
             script[frame]?()
             let next = Date() + 0.08
             capture(host, "film-" + String(format: "%03d", frame))
@@ -175,9 +236,11 @@ struct Snapshot {
     }
 
     /// Puts the view in a real window at twice its size, because CI displays aren't Retina.
-    static func stage<Content: View>(_ view: Content, dark: Bool) -> (NSWindow, NSView) {
-        let size = NSHostingView(rootView: view).fittingSize
+    static func stage<Content: View>(_ view: Content, dark: Bool, height: CGFloat? = nil) -> (NSWindow, NSView) {
+        var size = NSHostingView(rootView: view).fittingSize
+        size.height = height ?? size.height
         let host = NSHostingView(rootView: view
+            .frame(height: size.height, alignment: .top)
             .background(Color(light: 0xF6F6F6, dark: 0x1E1F21))
             .frame(width: size.width, height: size.height)
             .scaleEffect(2, anchor: .topLeading)

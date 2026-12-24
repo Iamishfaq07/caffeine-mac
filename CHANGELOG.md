@@ -1,8 +1,12 @@
 ## Caffeine v2.2.0
 
-**Apple Intelligence, on your Mac only**
+**AI that keeps your Mac awake, on your Mac only**
 
-- **Say what you want.** Click the sparkles and type "stay awake until my build finishes, screen off" or "keep going till 6 with the lid closed, but stop at 20% battery". Caffeine shows what it understood and starts when you say so.
+- **A box at the top of the panel.** Tell Caffeine what you need, or ask it something. The timers are right below.
+- **Say what you want.** Type "stay awake until my build finishes, screen off" or "keep going till 6 with the lid closed, but stop at 20% battery". Caffeine shows what it understood and starts when you say so.
+- **Whichever comes first.** "Until my build ends, 6pm at the latest" now works.
+- **How it went.** When a window you chose is done, Caffeine quotes the result, such as "BUILD FAILED, 2 errors", and says when.
+- **Ask why.** "Why is my Mac still awake?", "how long is left?", "did it sleep last night?"
 - **Offers to wait for long jobs.** Turn it on in Automatic. When a build, an export or a script keeps your Mac busy, Caffeine asks if it should stay awake until that finishes.
 - **Watches a window.** Choose one in Automatic, and Caffeine stays awake until it looks finished. Good for progress bars.
 
@@ -11,6 +15,8 @@ These need macOS 26 or later on Apple silicon, with Apple Intelligence turned on
 **For every Mac**
 
 - Type times in plain words: "till 6", "for an hour and a half", "until tomorrow at 9, lid closed".
+- Ask the same questions. Only unusual wording needs Apple Intelligence.
+- When something Caffeine waited for ends, the panel still says so when you come back.
 
 **Install:** double-click `Caffeine.dmg` and drag Caffeine onto Applications. To update, quit Caffeine first.
 

@@ -42,7 +42,10 @@ final class CaffeineModel: ObservableObject {
     @Published private(set) var windowNews = ""           // what the last look at that window said
     @Published private(set) var hasIntelligence = false
     @Published private(set) var plan: Plan?               // what a typed sentence means, waiting for a yes
+    @Published var asking = ""                            // what is typed in the box at the top of the panel
+    @Published private(set) var reply: String?            // the answer to a typed question
     @Published private(set) var thinking = false
+    @Published private(set) var deadline: Date?           // stop waiting then, even if what we wait for isn't over
     @Published private(set) var battery: Battery?
     @Published private(set) var onAC = true
     @Published private(set) var hasLid = !Edition.isStore
@@ -98,18 +101,23 @@ final class CaffeineModel: ObservableObject {
     private var judgedJobs = Set<String>()       // already offered, or not the kind that ends
     private var nextSpot = Date.distantPast
     private var planRequest = 0
+    private var limited: (wait: Plan.Wait, addedRule: Bool)?       // what `deadline` is for
+    private var lastEnding: String?
+    private let sleeps: () async -> [SleepSpan]?
     private var tickTimer: Timer?
     private var endTimer: Timer?
     private var powerSource: CFRunLoopSource?
 
     init(defaults: UserDefaults = .standard, readBattery: @escaping () -> Battery? = { Machine.battery },
          intelligence: @escaping () -> Intelligence? = { .onDevice },
-         pickWindow: @escaping () async throws -> ChosenWindow? = { try await chooseWindow() }, lookInterval: Double = 60) {
+         pickWindow: @escaping () async throws -> ChosenWindow? = { try await chooseWindow() }, lookInterval: Double = 60,
+         sleeps: @escaping () async -> [SleepSpan]? = { await sleepHistory() }) {
         self.defaults = defaults
         self.readBattery = readBattery
         self.intelligence = intelligence
         self.pickWindow = pickWindow
         self.lookInterval = lookInterval
+        self.sleeps = sleeps
         func flag(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
         lidMode = flag("lidClosedMode", false)
         keepScreenOn = flag("keepScreenOn", true)
@@ -181,6 +189,7 @@ final class CaffeineModel: ObservableObject {
     }
 
     func shutdown() {
+        clearDeadline()
         windowTask?.cancel()
         for assertion in [idleSleep, displaySleep, systemSleep] { assertion.set(false) }
         Lid.setGuardFlag(false)          // the root script sees this, or our exit, and restores normal sleep
@@ -300,6 +309,7 @@ final class CaffeineModel: ObservableObject {
         } else {
             apply()
         }
+        checkDeadline()
         checkProcess()
         checkJob()
         if spotting { spotJob() }
@@ -328,7 +338,7 @@ final class CaffeineModel: ObservableObject {
             checkingProcess = false
             guard running == false, watchedProcess == process else { return }
             watchedProcess = nil
-            waitIsOver("“\(process)” finished.")
+            waitIsOver("“\(process)” finished at \(clockTime(Date())).")
         }
     }
 
@@ -341,16 +351,28 @@ final class CaffeineModel: ObservableObject {
             guard let jobs = jobs, var latest = watchedJob, latest.job == watch.job else { return }
             let over = latest.isOver(jobs, at: Date())
             watchedJob = over ? nil : latest
-            if over { waitIsOver("“\(latest.job.name)” finished.") }
+            if over { waitIsOver("“\(latest.job.name)” finished at \(clockTime(Date())).") }
         }
     }
 
-    private func waitIsOver(_ text: String) {
+    private func waitIsOver(_ text: String, failed: Bool = false) {
+        clearDeadline(keepingRules: true)
         apply()
+        // For someone who comes back later and missed the notification
+        if notice?.isWarning != true {
+            notice = Notice(symbol: failed ? "xmark.octagon.fill" : "checkmark.circle.fill", text: text, isWarning: failed)
+        }
         if status.isAwake { notify(text) } else { finished(text + " Your Mac can sleep again.") }
+        lastEnding = text
+    }
+
+    /// How the last wait went is old news once something new starts.
+    private func dropOldEnding() {
+        if let text = notice?.text, text == lastEnding { notice = nil }
     }
 
     private func finished(_ text: String) {
+        lastEnding = text
         notify(text)
         // Never put the Mac to sleep under someone who is using it.
         guard sleepWhenDone else { return }
@@ -384,6 +406,7 @@ final class CaffeineModel: ObservableObject {
     }
 
     func begin(from start: Date = Date(), until end: Date?, preset: Int?) {
+        dropOldEnding()
         userOn = true
         self.preset = preset
         startDate = end == nil ? nil : start
@@ -399,6 +422,7 @@ final class CaffeineModel: ObservableObject {
     }
 
     func turnOff() {
+        clearDeadline()
         clearTimer()
         userOn = false
         watchedProcess = nil
@@ -437,6 +461,7 @@ final class CaffeineModel: ObservableObject {
         let query = text.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return "Type a process name or PID." }
         guard await processIsRunning(query) == true else { return "Nothing called “\(query)” is running." }
+        clearDeadline(keepingRules: true)
         watchedProcess = query
         watchedJob = nil
         triggersMuted = false
@@ -446,6 +471,7 @@ final class CaffeineModel: ObservableObject {
 
     /// Whatever Caffeine is waiting for that isn't a window.
     func stopWatchingProcess() {
+        clearDeadline(keepingRules: true)
         watchedProcess = nil
         watchedJob = nil
         apply()
@@ -460,16 +486,57 @@ final class CaffeineModel: ObservableObject {
 
     /// A timer, or no end at all, would keep the Mac awake after the wait is over.
     private func endTimerForWait() {
+        dropOldEnding()
+        clearDeadline()
         clearTimer()
         userOn = false
         triggersMuted = false
     }
 
+    // MARK: "At the latest"
+
+    /// Forgets the time limit. A rule that was only turned on for it goes off, so it can't outlive the limit.
+    private func clearDeadline(keepingRules: Bool = false) {
+        guard let was = limited, !(keepingRules && was.wait.isRule) else { return }
+        limited = nil
+        deadline = nil
+        guard was.addedRule else { return }
+        switch was.wait {
+        case .app(let app): removeApp(app.id)
+        case .charger: autoOnCharger = false
+        case .display: autoOnDisplay = false
+        case .busy: autoWhenBusy = false
+        case .job, .process, .window: break
+        }
+    }
+
+    func checkDeadline(at now: Date = Date()) {
+        guard let was = limited, let end = deadline, now >= end else { return }
+        let wasAwake = status.isAwake
+        clearDeadline()
+        switch was.wait {
+        case .job, .process:
+            watchedProcess = nil
+            watchedJob = nil
+        case .window: stopWatchingWindow()
+        case .app, .charger, .display, .busy:
+            // The rule was there before, so leave it on, but quiet until it applies again.
+            if !was.addedRule {
+                triggersMuted = true
+                lastTriggers = currentTriggers()
+            }
+        }
+        apply()
+        if wasAwake, !status.isAwake { finished("It's \(clockTime(end)), so \(appName) stopped waiting. Your Mac can sleep again.") }
+    }
+
     // MARK: Say what you want
 
-    /// Takes a time or a sentence. Times start right away, and sentences become `plan`. Returns what went wrong, or nil.
+    /// Takes a time, a sentence or a question. Times start right away, sentences become `plan` and questions get a `reply`.
+    /// Returns what went wrong, or nil.
     func submit(_ text: String) async -> String? {
         plan = nil
+        reply = nil
         if startCustom(text) { return nil }
         let sentence = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
         guard !sentence.isEmpty else { return "Try 45, 2 hours, 17:30 or “until 6pm”." }
@@ -478,6 +545,11 @@ final class CaffeineModel: ObservableObject {
         let request = planRequest
         thinking = true
         defer { if request == planRequest { thinking = false } }
+        if isQuestion(sentence) {
+            let answer = await answer(sentence)
+            if request == planRequest { reply = answer }
+            return nil
+        }
         let jobs = Edition.isStore ? [] : Array((await currentJobs() ?? []).filter { $0.cores >= 0.05 }.prefix(12))
         var picked = Picked()        // without the model, times and the lid still work
         if let model = intelligence() {
@@ -497,12 +569,15 @@ final class CaffeineModel: ObservableObject {
         planRequest += 1
         thinking = false
         plan = nil
+        reply = nil
     }
 
     /// Returns what went wrong, or nil.
     func startPlan() async -> String? {
         guard let plan = plan else { return nil }
         self.plan = nil
+        clearDeadline()          // first, or a rule it is about to turn off would look like the user's own
+        var addedRule = false
         switch plan.wait {
         case .job(let job): wait(for: job)
         case .process(let name):
@@ -511,17 +586,61 @@ final class CaffeineModel: ObservableObject {
         case .window:
             if let problem = await watchWindow() { return problem }
             guard watchedWindow != nil else { return nil }
-        case .app(let app): endTimerForWait(); addApp(app.id)
-        case .charger: endTimerForWait(); autoOnCharger = true
-        case .display: endTimerForWait(); autoOnDisplay = true
-        case .busy: endTimerForWait(); autoWhenBusy = true
+        case .app(let app): endTimerForWait(); addedRule = !watchedApps.contains(app.id); addApp(app.id)
+        case .charger: endTimerForWait(); addedRule = !autoOnCharger; autoOnCharger = true
+        case .display: endTimerForWait(); addedRule = !autoOnDisplay; autoOnDisplay = true
+        case .busy: endTimerForWait(); addedRule = !autoWhenBusy; autoWhenBusy = true
         case nil: turnOn(until: plan.end)
+        }
+        if let wait = plan.wait, let end = plan.end {
+            limited = (wait, addedRule)
+            deadline = end
         }
         if plan.lidClosed { lidMode = true }
         if let on = plan.screenOn { keepScreenOn = on }
         if let percent = plan.batteryCutoff { batteryCutoff = percent }
         apply()
         return nil
+    }
+
+    // MARK: Ask why
+
+    /// The model only says what the question is about. The facts and the words are ours.
+    private func answer(_ question: String) async -> String {
+        var topic = guessTopic(question)
+        if topic == .other, let model = intelligence() {
+            topic = (try? await within(15) { try await model.topic(question) }) ?? .other
+        }
+        switch topic {
+        case .awake: return await whyAwake()
+        case .slept:
+            if Edition.isStore { return "This edition can't see when your Mac slept." }
+            guard let spans = await sleeps() else { return "I couldn't read your Mac's sleep history." }
+            return sleepAnswer(question, spans)
+        case .ending:
+            switch status {
+            case .off: return "\(appName) is off, so your Mac sleeps as usual."
+            case .paused: return "\(appName) is paused. \(detail)."
+            case .awake(.timer(let end)): return "\(shortRemaining(end.timeIntervalSinceNow)) left, until \(clockTime(end)). Then your Mac can sleep."
+            case .awake(.indefinite): return "There's no end set. Your Mac stays awake until you turn \(appName) off."
+            case .awake: return "\(detail). Then your Mac can sleep."
+            }
+        case .stopped:
+            if status.isPaused { return "\(appName) is paused. \(detail)." }
+            let now = status.isAwake ? "\(appName) is on. \(detail)." : "\(appName) is off."
+            return [now, lastEnding.map { "Last: \($0)" }].compactMap { $0 }.joined(separator: " ")
+        case .other:
+            return "I can tell you why your Mac is awake, how long is left" + (Edition.isStore ? "." : ", and when it slept.")
+        }
+    }
+
+    private func whyAwake() async -> String {
+        let others = othersKeepingAwake()
+        let list = ListFormatter.localizedString(byJoining: others)
+        if status.isAwake { return "\(appName) is keeping it awake. \(detail)." + (others.isEmpty ? "" : " So is \(list).") }
+        if await Lid.sleepDisabledSystemWide() { return "Sleep is turned off for this whole Mac. That isn't \(appName)'s timer or rules." }
+        if !others.isEmpty { return "\(appName) isn't keeping it awake, but \(list) is." }
+        return "Nothing is keeping it awake. It sleeps when you've been away for as long as System Settings says."
     }
 
     // MARK: Spot long jobs
@@ -599,6 +718,13 @@ final class CaffeineModel: ObservableObject {
                             step = watch.heard(answer)
                             self?.tellNews(answer)
                         }
+                        if step == .done(.finished) {
+                            let model = self?.intelligence(), lines = endingLines(look.text)
+                            let line = try? await within(20) { try await model?.ending(window.name, lines) }
+                            guard !Task.isCancelled else { return }
+                            self?.windowEnded(.finished, line: line ?? nil, at: watch.finishedAt)
+                            return
+                        }
                     } else {
                         step = watch.missed(at: Date(), gone: window.isGone())
                     }
@@ -627,16 +753,17 @@ final class CaffeineModel: ObservableObject {
         windowTask?.cancel()
         windowTask = nil
         guard watchedWindow != nil else { return }
+        clearDeadline(keepingRules: true)
         watchedWindow = nil
         apply()
     }
 
-    private func windowEnded(_ ending: WindowWatch.Ending) {
+    private func windowEnded(_ ending: WindowWatch.Ending, line: String? = nil, at time: Date? = nil) {
         guard let name = watchedWindow else { return }
         windowTask = nil
         watchedWindow = nil
         switch ending {
-        case .finished: waitIsOver("“\(name)” looks finished.")
+        case .finished: waitIsOver(endingText(name, line: line, at: time ?? Date()), failed: saysItFailed(line ?? ""))
         case .still: waitIsOver("Nothing has changed in “\(name)” for a while.")
         case .closed: waitIsOver("“\(name)” was closed.")
         case .tooLong: waitIsOver("Stopped watching “\(name)” after 12 hours.")
@@ -798,11 +925,16 @@ final class CaffeineModel: ObservableObject {
     }
 
     var detail: String {
+        guard let end = deadline, status.isAwake, !userOn else { return reasonText }
+        return "\(reasonText), or \(clockTime(end)) at the latest"
+    }
+
+    private var reasonText: String {
         switch status {
         case .off: return "Your Mac sleeps as usual"
         case .awake(let reason):
             switch reason {
-            case .timer(let end): return "Until \(end.formatted(date: .omitted, time: .shortened))"
+            case .timer(let end): return "Until \(clockTime(end))"
             case .indefinite: return "Until you turn it off"
             case .process(let name): return "While “\(name)” runs"
             case .work(let name): return "Until \(name) goes quiet"
@@ -853,7 +985,8 @@ final class CaffeineModel: ObservableObject {
     }
 
     func notify(_ text: String, category: String = "") {
-        guard notificationsOn else { return }
+        // macOS throws without a bundle, as in Tools/Snapshot.swift.
+        guard notificationsOn, Bundle.main.bundleIdentifier != nil else { return }
         let content = UNMutableNotificationContent()
         content.title = appName
         content.body = text
