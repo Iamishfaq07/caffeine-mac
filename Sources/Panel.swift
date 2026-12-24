@@ -189,7 +189,7 @@ private struct DurationBar: View {
     @ObservedObject var model: CaffeineModel
     @State private var typing = false
     @State private var text = ""
-    @State private var rejected = false
+    @State private var problem: String?
     @FocusState private var focused: Bool
     @Namespace private var selection
     @Environment(\.theme) private var theme
@@ -210,14 +210,15 @@ private struct DurationBar: View {
                     .accessibilityLabel(preset.minutes == 0 ? "Keep awake with no end" : "Keep awake for \(preset.title)")
                 }
                 segment(selected: typing || (model.userOn && model.preset == nil)) {
-                    Image(systemName: "pencil")
+                    Image(systemName: model.hasIntelligence ? "sparkles" : "pencil")
                 } action: {
-                    typing.toggle()
-                    rejected = false
+                    typing = !(typing || model.plan != nil)
+                    problem = nil
+                    model.cancelPlan()
                     focused = typing
                 }
-                .accessibilityLabel("Type a time")
-                .help("Type a time")
+                .accessibilityLabel(hint)
+                .help(hint)
             }
             .padding(3)
             .surface()
@@ -226,23 +227,38 @@ private struct DurationBar: View {
 
             if typing {
                 HStack(spacing: 6) {
-                    TextField("45, 1h30m, 17:30 or 5pm", text: $text)
+                    TextField(model.hasIntelligence ? "5pm, or “until my build ends”" : "45, 5pm or “till 6, lid closed”", text: $text)
                         .textFieldStyle(.roundedBorder)
                         .focused($focused)
-                        .onSubmit(start)
-                    Button("Start", action: start)
+                        .onSubmit(submit)
+                        .onChange(of: text) { _ in
+                            problem = nil
+                            model.cancelPlan()
+                        }
+                    if model.thinking {
+                        ProgressView().controlSize(.small).frame(width: 44)
+                    } else if model.plan == nil {
+                        Button("Start", action: submit)
+                    }
                 }
                 .transition(.opacity)
-                if rejected {
-                    Text("Try 45, 2 hours, 1h30m, 17:30 or 5pm. The longest is 7 days.")
-                        .font(.system(size: 11))
-                        .foregroundColor(.red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+            }
+            if let plan = model.plan {
+                PlanCard(plan: plan, cancel: model.cancelPlan, start: startPlan).transition(.opacity)
+            }
+            if let problem = problem {
+                Text(problem)
+                    .font(.system(size: 11))
+                    .foregroundColor(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .animation(.easeOut(duration: 0.18), value: typing)
+        .animation(.easeOut(duration: 0.18), value: model.plan)
     }
+
+    private var hint: String { model.hasIntelligence ? "Say what you want, or type a time" : "Type a time" }
 
     private func segment<Label: View>(selected: Bool, @ViewBuilder label: () -> Label, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -263,12 +279,54 @@ private struct DurationBar: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func start() {
-        rejected = !model.startCustom(text)
-        if !rejected {
-            typing = false
-            text = ""
+    private func startPlan() {
+        Task {
+            problem = await model.startPlan()
+            typing = problem != nil
+            if !typing { text = "" }
         }
+    }
+
+    private func submit() {
+        if model.plan != nil { startPlan(); return }        // Return a second time says yes
+        problem = nil
+        Task {
+            problem = await model.submit(text)
+            if problem == nil, model.plan == nil, !model.thinking {
+                typing = false
+                text = ""
+            }
+        }
+    }
+}
+
+/// What Caffeine understood, for a yes or a no before anything happens.
+private struct PlanCard: View {
+    let plan: Plan
+    let cancel: () -> Void
+    let start: () -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach(plan.lines(), id: \.text) { line in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Symbol(line.symbol)
+                    Text(line.text).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack(alignment: .center, spacing: 6) {
+                if plan.changesSettings {
+                    Text("Switches stay as this sets them").font(.system(size: 11)).foregroundColor(.secondary)
+                }
+                Spacer(minLength: 0)
+                Button("Cancel", action: cancel)
+                Button("Start", action: start).keyboardShortcut(.defaultAction)
+            }
+            .controlSize(.small)
+        }
+        .padding(9)
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(theme.accent.opacity(0.13)))
     }
 }
 
@@ -279,6 +337,7 @@ private struct AutomaticPage: View {
     let back: () -> Void
     @State private var process = ""
     @State private var problem: String?
+    @State private var windowProblem: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -303,6 +362,7 @@ private struct AutomaticPage: View {
             .surface()
 
             if !Edition.isStore { processCard }
+            if model.hasIntelligence { intelligenceCard }
 
             VStack(spacing: 9) {
                 SwitchRow("powerplug", "The charger is connected", $model.autoOnCharger)
@@ -319,8 +379,9 @@ private struct AutomaticPage: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 10) {
                 Symbol("terminal")
-                if let watched = model.watchedProcess {
-                    Text("Until “\(watched)” ends").font(.system(size: 12.5)).lineLimit(1)
+                if let watched = model.watchedProcess ?? model.watchedJob?.job.name {
+                    Text(model.watchedJob?.job.isApp == true ? "Until \(watched) goes quiet" : "Until “\(watched)” ends")
+                        .font(.system(size: 12.5)).lineLimit(1)
                     Spacer()
                     Button("Stop", action: model.stopWatchingProcess).controlSize(.small)
                 } else {
@@ -332,9 +393,39 @@ private struct AutomaticPage: View {
             }
             if let problem = problem {
                 Text(problem).font(.system(size: 11)).foregroundColor(.red)
-            } else if model.watchedProcess == nil {
+            } else if model.watchedProcess == nil, model.watchedJob == nil {
                 Text("A name like nmap or train.py, or a PID").font(.system(size: 11)).foregroundColor(.secondary)
             }
+        }
+        .padding(9)
+        .surface()
+    }
+
+    private var intelligenceCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 10) {
+                Symbol("eye")
+                if let window = model.watchedWindow {
+                    Text("Until “\(window)” looks finished").font(.system(size: 12.5)).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button("Stop", action: model.stopWatchingWindow).controlSize(.small)
+                } else {
+                    Text("Until a window looks finished").font(.system(size: 12.5)).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button("Choose…") { Task { windowProblem = await model.watchWindow() } }.controlSize(.small)
+                }
+            }
+            if let problem = windowProblem {
+                Text(problem).font(.system(size: 11)).foregroundColor(.red).fixedSize(horizontal: false, vertical: true)
+            } else if model.watchedWindow != nil {
+                Text(model.windowNews).font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if !Edition.isStore {
+                SwitchRow("sparkles", "Offer to wait for long jobs", $model.spotJobs)
+                    .help("When a build, export or script keeps your Mac busy, \(appName) asks if it should stay awake until it finishes.")
+            }
+            Text("Apple Intelligence, on this Mac. Nothing is sent anywhere.")
+                .font(.system(size: 11)).foregroundColor(.secondary)
         }
         .padding(9)
         .surface()
@@ -436,7 +527,8 @@ private struct SettingsPage: View {
                     Spacer()
                     Picker("Pause on battery at", selection: $model.batteryCutoff) {
                         Text("Never").tag(0)
-                        ForEach([10, 20, 30, 50], id: \.self) { Text("\($0)%").tag($0) }
+                        // A sentence can set any number, so make sure it's in the list.
+                        ForEach(Set([10, 20, 30, 50, model.batteryCutoff]).subtracting([0]).sorted(), id: \.self) { Text("\($0)%").tag($0) }
                     }
                     .labelsHidden()
                     .frame(width: 82)
@@ -511,7 +603,7 @@ private struct NoticeBar: View {
             Text(notice.text).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             if let action = notice.action {
-                Button(action == .restoreSleep ? "Restore" : "Turn on") { model.perform(action) }.controlSize(.small)
+                Button(action.title) { model.perform(action) }.controlSize(.small)
             }
             Button(action: model.dismissNotice) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
                 .buttonStyle(.press)

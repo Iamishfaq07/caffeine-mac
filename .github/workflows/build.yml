@@ -26,6 +26,14 @@ jobs:
           lipo -info Caffeine.app/Contents/MacOS/Caffeine
           plutil -lint Caffeine.app/Contents/Info.plist
           codesign --verify --verbose Caffeine.app
+          # Older Macs don't have these, so they must be optional or the app won't open there.
+          for arch in arm64 x86_64; do
+            otool -arch "$arch" -l Caffeine.app/Contents/MacOS/Caffeine | awk '$1 == "cmd" { cmd = $2 } $1 == "name" { print cmd, $2 }' > "$arch.txt"
+          done
+          for framework in FoundationModels ScreenCaptureKit; do
+            grep "LC_LOAD_WEAK_DYLIB.*$framework" arm64.txt
+            if grep "LC_LOAD_DYLIB.*$framework" arm64.txt x86_64.txt; then exit 1; fi
+          done
 
       - name: Launch, use links, quit
         run: |
@@ -62,6 +70,9 @@ jobs:
 
       - name: Render the panel
         run: bash Tools/snapshot.sh snapshots
+
+      - name: Ask Apple Intelligence, if this machine has it
+        run: bash Tools/try-intelligence.sh
 
       - name: Build the App Store edition
         run: |

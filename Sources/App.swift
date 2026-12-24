@@ -67,6 +67,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         quitSignal = source
 
         UNUserNotificationCenter.current().delegate = self
+        let stay = UNNotificationAction(identifier: CaffeineModel.jobCategory, title: Notice.Action.waitForJob.title)
+        UNUserNotificationCenter.current().setNotificationCategories([
+            UNNotificationCategory(identifier: CaffeineModel.jobCategory, actions: [stay], intentIdentifiers: []),
+        ])
         if !Edition.isStore { quitOtherCopies() }
         model.start()
         started = true
@@ -95,6 +99,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .list, .sound])
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        let accepted = response.actionIdentifier == CaffeineModel.jobCategory
+        Task { @MainActor in if accepted { self.model.perform(.waitForJob) } }
+        completionHandler()
     }
 
     // MARK: Panel

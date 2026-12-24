@@ -5,7 +5,7 @@ import Foundation
 // MARK: - Should the Mac stay awake?
 
 enum Reason: Equatable {
-    case timer(Date), indefinite, process(String), app(String), charger, display, busy
+    case timer(Date), indefinite, process(String), work(String), window(String), app(String), charger, display, busy
 }
 
 enum Pause: Equatable {

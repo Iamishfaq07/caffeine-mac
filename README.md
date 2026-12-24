@@ -29,6 +29,7 @@
 | **A cup that drains** | The drink in the panel and in the menu bar goes down as your timer does. |
 | **Timers** | One click for 15 minutes to 8 hours, or no end. Or type `45`, `2 hours`, `1h30m`, `17:30` or `5pm`. Add more time while it runs. |
 | **Automatic** | Turn on while an app is open, until a process ends, on the charger, with a display connected, or while your Mac is busy. |
+| **Say what you want** | Type "until my build finishes, screen off" and Caffeine works it out with Apple Intelligence, on your Mac. |
 | **Safe on battery** | Pauses at the battery level you choose, and when your Mac gets too hot. |
 | **Screen off, Mac on** | Turn the screen off with one click and let the work carry on. |
 | **Scriptable** | `caffeine://` links for Shortcuts, Raycast, scripts and coding agents. |
@@ -82,6 +83,20 @@ open -g "caffeine://watch?process=nmap"    # awake until nmap ends
 open -g "caffeine://off"
 ```
 
+## Apple Intelligence
+
+On macOS 26 or later, with Apple silicon and Apple Intelligence turned on, the pencil becomes sparkles and Caffeine can:
+
+| | |
+|---|---|
+| **Understand a sentence** | "Keep going till 6 with the lid closed, but stop at 20% battery." It shows what it understood, and nothing starts until you click **Start**. |
+| **Offer to wait for a job** | Turn on **Automatic > Offer to wait for long jobs**. When a build, an export or a script keeps your Mac busy, Caffeine offers to stay awake until it ends. It goes by processor use, so it doesn't notice downloads. |
+| **Watch a window** | Choose a window in **Automatic**. Caffeine reads it about once a minute and stops when it looks finished twice in a row, when nothing has changed for a while, or after 12 hours. macOS may ask you to allow screen recording. |
+
+Everything runs on your Mac, and nothing Caffeine reads is saved or sent. The model only points at words in your sentence or picks from a list; ordinary code checks its answer. Battery, heat and lid-closed limits never depend on it.
+
+To see how well it does on your Mac, run `bash Tools/try-intelligence.sh`.
+
 ## Lid closed
 
 **Lid closed** works while Caffeine is on. It needs no password and stops by itself when a timer ends, the battery reaches your limit or the Mac gets too hot. If the lid is still shut at that point, your Mac goes to sleep.
@@ -99,6 +114,7 @@ macOS can sometimes override it, for example when you plug in or unplug. If Caff
 | Extra lid protection | `pmset disablesleep`, held by a small root script that restores normal sleep when Caffeine turns off, quits or crashes. It's `lidGuardScript` in [`Sources/Logic.swift`](Sources/Logic.swift) |
 | Busy | CPU use: on after 30 seconds of at least one core's work, off after 3 quiet minutes |
 | Processes | `ps`, checked every 5 seconds and matched on whole words |
+| Apple Intelligence | [Foundation Models](https://developer.apple.com/documentation/foundationmodels), Apple's on-device model. Windows come from the system picker, and Vision reads the words in them |
 | Shortcut | Carbon `RegisterEventHotKey`, which needs no Accessibility permission |
 
 If your Mac ever refuses to sleep, open the panel. Caffeine checks for `disablesleep` left on by anything and offers to restore it. By hand, that's `sudo pmset -a disablesleep 0`.
@@ -107,6 +123,8 @@ If your Mac ever refuses to sleep, open the panel. Caffeine checks for `disables
 
 ```
 Sources/Logic.swift    every decision, with no side effects
+Sources/Plan.swift     sentences, jobs and window watching, with no side effects
+Sources/Intelligence.swift   questions for the on-device model
 Sources/System.swift   power, lid, battery, CPU and processes
 Sources/Model.swift    the app's state
 Sources/Panel.swift    the panel      Sources/Cup.swift   the cup
