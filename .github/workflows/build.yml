@@ -6,14 +6,17 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Show toolchain
-        run: swift --version
+      - name: Test
+        run: LID_GUARD=1 bash test.sh
 
       - name: Build universal app
         run: UNIVERSAL=1 bash build.sh
@@ -24,6 +27,30 @@ jobs:
           plutil -lint Caffeine.app/Contents/Info.plist
           codesign --verify --verbose Caffeine.app
 
+      - name: Launch, use links, quit
+        run: |
+          held() { pmset -g assertions | grep -c 'Caffeine is keeping' || true; }
+          open Caffeine.app; sleep 4
+          pgrep -x Caffeine
+          open -g 'caffeine://on?for=45m'; sleep 3
+          pmset -g assertions | grep 'Caffeine is keeping'
+          open -g 'caffeine://off'; sleep 3
+          [ "$(held)" = 0 ]
+          pkill -TERM -x Caffeine; sleep 3
+          ! pgrep -x Caffeine
+
+      - name: The lid flag is released after a crash
+        run: |
+          sleep 300 & app=$!
+          Caffeine.app/Contents/MacOS/Caffeine --release-lid-after "$app" & sitter=$!
+          sleep 2; kill -0 "$sitter"
+          kill -9 "$app"; sleep 9
+          ! kill -0 "$sitter"
+          wait "$sitter"
+
+      - name: Render the panel
+        run: bash Tools/snapshot.sh snapshots
+
       - name: Package
         run: ditto -c -k --keepParent Caffeine.app Caffeine.zip
 
@@ -31,3 +58,8 @@ jobs:
         with:
           name: Caffeine
           path: Caffeine.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snapshots
+          path: snapshots

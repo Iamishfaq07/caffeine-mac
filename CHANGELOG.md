@@ -1,3 +1,37 @@
+## Caffeine v2.0.0
+
+**Lid closed, fixed**
+
+- Keep awake with the lid closed now works without a password. Version 1 needed one every time it switched on or off, so with the lid shut it could never switch itself off.
+- When a timer ends or the battery runs low with the lid closed, your Mac now goes to sleep by itself.
+- When you open the lid again, Caffeine tells you whether your Mac really stayed awake.
+- Extra lid protection, for Macs that still sleep. It asks for your password once each time Caffeine starts, and gives normal sleep back even if Caffeine crashes.
+- Caffeine pauses if your Mac gets too hot, sooner with the lid closed.
+
+**New look**
+
+- A panel less than half the height, with settings and automatic rules one click deeper.
+- A cup that drains as your timer runs down, in the panel and in the menu bar.
+- Five colors: matcha, espresso, cherry, blueberry and charcoal. New app icon.
+
+**New features**
+
+- Turn on automatically while a display is connected, or while your Mac is busy with a build, a render or a coding agent.
+- Add 15 minutes or an hour to a running timer.
+- Type times like `1h30m` and `5pm`.
+- Turn the screen off while your Mac keeps working.
+- Sleep the Mac when a timer or process finishes.
+- Links for Shortcuts and scripts: `caffeine://on?for=45m`, `off`, `toggle` and `watch?process=nmap`.
+
+**Fixed**
+
+- A timer ending no longer stops Caffeine waiting for a process.
+- Cancelling the password prompt no longer brings it back every few seconds.
+- Typing `inf` as a time no longer crashes the app.
+- Waiting for `nmap` no longer matches things like `vim nmap-notes.txt`.
+
+**Install:** download `Caffeine-v2.0.0.zip`, unzip it, and move `Caffeine.app` to Applications. The app isn't notarized, so the first time macOS blocks it: open **System Settings > Privacy & Security** and choose **Open Anyway**.
+
 ## Caffeine v1.0.0
 
 First release.

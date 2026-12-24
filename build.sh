@@ -23,7 +23,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" .build
 compile() {
   swiftc -O -parse-as-library \
     -target "$1-apple-macos${MIN_MACOS}" \
-    Sources/Caffeine.swift \
+    Sources/*.swift \
     -o "$2"
 }
 

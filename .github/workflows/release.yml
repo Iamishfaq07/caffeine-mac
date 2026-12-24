@@ -13,6 +13,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Test
+        run: bash test.sh
+
       - name: Build universal app
         run: UNIVERSAL=1 bash build.sh
 
@@ -23,6 +26,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Only this version's section of the changelog
+          awk -v v="## Caffeine $GITHUB_REF_NAME" '/^## /{on = ($0 == v)} on' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "CHANGELOG.md has no section '## Caffeine $GITHUB_REF_NAME'"; exit 1; }
           gh release create "$GITHUB_REF_NAME" "Caffeine-${GITHUB_REF_NAME}.zip" \
             --title "Caffeine $GITHUB_REF_NAME" \
-            --notes-file CHANGELOG.md
+            --notes-file notes.md

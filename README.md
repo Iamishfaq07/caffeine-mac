@@ -12,49 +12,49 @@
 
 <p align="center">
   <b>Caffeine</b> is a tiny, native menu bar app that stops your Mac from sleeping —<br>
-  on battery, with the lid closed, for a set time, while an app is open, or until a long-running process finishes.
+  with the lid closed, on battery, for a set time, while an app is open, or until a long job finishes.
 </p>
 
 <p align="center">
-  <img src="assets/demo.gif" alt="Caffeine demo: turning it on, picking 1 hour, enabling lid-closed mode and waiting for nmap" width="460">
+  <img src="assets/demo.gif" alt="The Caffeine panel: starting a one hour timer, turning on lid-closed mode and changing colors" width="300">
 </p>
 
 ---
 
-## ✨ Features
+## Features
 
 | | |
 |---|---|
-| ☕ **One click** | Left-click the cup to toggle. Right-click for the panel. Or press **⌃⌥⌘C** from anywhere. |
-| ⏱️ **Timers** | 15m, 30m, 1h, 2h, 4h, 8h, ∞ — or type your own: `45`, `1.5h`, `17:30`. Live countdown in the panel and the menu bar. |
-| 🔋 **Works on battery** | Keep awake unplugged, with a **low-battery cutoff** (10–50%) so it never drains you to zero. |
-| 💻 **Lid closed** | Keep running with the lid shut — no external display needed. Normal sleep is restored when you turn it off or quit. |
-| 🔌 **Charger trigger** | Turn on automatically whenever the power adapter is connected. |
-| 🧩 **App trigger** | Stay awake while chosen apps are open (Xcode, OBS, Burp Suite, a VM…). |
-| 🖥️ **Process trigger** | Stay awake **until a process finishes** — `nmap`, `ffuf`, `python train.py`, or any PID. You get a notification when it ends. |
-| 🌗 **Looks native** | SwiftUI panel with light and dark mode, four menu bar icon styles and an optional coloured icon. |
-| 🔒 **Private** | No network access, no analytics, no accounts. ~1 file of Swift you can read in ten minutes. |
+| **Lid closed** | Keep working with the lid shut. No external display, no password. Open the lid and Caffeine tells you whether your Mac really stayed awake. |
+| **A cup that drains** | The drink in the panel and in the menu bar goes down as your timer does. |
+| **Timers** | One click for 15 minutes to 8 hours, or no end. Or type `45`, `1h30m`, `17:30` or `5pm`. Add more time while it runs. |
+| **Automatic** | Turn on while an app is open, until a process ends, on the charger, with a display connected, or while your Mac is busy. |
+| **Safe on battery** | Pauses at the battery level you choose, and when your Mac gets too hot. |
+| **Screen off, Mac on** | Turn the screen off with one click and let the work carry on. |
+| **Scriptable** | `caffeine://` links for Shortcuts, Raycast, scripts and coding agents. |
+| **Private** | No network access, no analytics, no accounts, no dependencies. |
 
 <p align="center">
   <img src="assets/light-dark.png" alt="The Caffeine panel in light and dark mode" width="640">
-  <br><sub>The panel in light and dark mode</sub>
+</p>
+<p align="center">
+  <img src="assets/themes.png" alt="The panel in its five colors: matcha, espresso, cherry, blueberry and charcoal" width="100%">
 </p>
 
-## 📦 Install
+## Install
 
 ### Download
 
-1. Grab `Caffeine-vX.Y.Z.zip` from the [latest release](https://github.com/Iamishfaq07/caffeine-mac/releases/latest).
+1. Get the zip from the [latest release](https://github.com/Iamishfaq07/caffeine-mac/releases/latest).
 2. Unzip it and drag **Caffeine.app** into **Applications**.
-3. The first time, **right-click → Open** (the app isn't notarized by Apple, so a normal double-click is blocked once).
-   If macOS still refuses, run:
+3. Open it. The app isn't notarized by Apple, so macOS blocks it the first time: go to **System Settings > Privacy & Security** and choose **Open Anyway**. Or run:
    ```bash
    xattr -dr com.apple.quarantine /Applications/Caffeine.app
    ```
 
 ### Build from source
 
-You only need Apple's free Command Line Tools (`xcode-select --install`) — no Xcode project.
+You only need Apple's free Command Line Tools (`xcode-select --install`), not Xcode.
 
 ```bash
 git clone https://github.com/Iamishfaq07/caffeine-mac.git
@@ -63,71 +63,63 @@ bash build.sh                       # or: UNIVERSAL=1 bash build.sh
 cp -R Caffeine.app /Applications/ && open /Applications/Caffeine.app
 ```
 
-## 🕹️ Usage
+## Use
 
-| Action | How |
+| To | Do this |
 |---|---|
-| Toggle on / off | Left-click the menu bar icon, or **⌃⌥⌘C** |
-| Open the panel | Right-click (or ⌥-click) the icon |
-| Timer | Pick a chip, or **Custom** and type `45`, `2h`, `17:30` |
-| Watch an app | **Automatically → +** and pick a running app |
-| Wait for a process | Type its name or PID and press **Watch** |
-| Settings | Gear icon at the bottom of the panel |
+| Turn on or off | Click the menu bar icon, or press **⌃⌥⌘C** anywhere |
+| Open the panel | Right-click or ⌥-click the icon |
+| Set a time | Pick one, or click the pencil and type it |
+| Keep going with the lid shut | Turn on **Lid closed** |
+| Wait for a job | **Automatic**, then type a process name or PID |
 
-Prefer the old behaviour where a click opens the panel? Turn off **Settings → Click icon to toggle**.
+To open the panel with a normal click instead, turn off **Settings > Click the icon to turn on or off**.
 
-## ⚙️ How it works
+### From scripts and coding agents
+
+```bash
+open -g "caffeine://on?for=45m"            # also: ?until=17:30, or nothing for no end
+open -g "caffeine://watch?process=nmap"    # awake until nmap ends
+open -g "caffeine://off"
+```
+
+## Lid closed
+
+**Lid closed** works while Caffeine is on. It needs no password and stops by itself when a timer ends, the battery reaches your limit or the Mac gets too hot. If the lid is still shut at that point, your Mac goes to sleep.
+
+macOS can sometimes override it, for example when you plug in or unplug. If Caffeine tells you your Mac slept, turn on **Settings > Extra lid protection**. That uses a stronger system setting, so macOS asks for your password once each time Caffeine starts.
+
+> **Don't put your Mac in a bag while it's awake with the lid closed.** It can overheat.
+
+## How it works
 
 | Feature | Under the hood |
 |---|---|
-| Keep awake | [`IOPMAssertionCreateWithName`](https://developer.apple.com/documentation/iokit/1557134-iopmassertioncreatewithname) with `PreventUserIdleSystemSleep` (and `PreventUserIdleDisplaySleep` when *Keep screen on* is set) — the same mechanism as `caffeinate`. |
-| Lid closed | `pmset -a disablesleep 1`, run through the standard macOS administrator prompt. It is set back to `0` when Caffeine turns off or quits. |
-| Charger / battery | `IOPSNotificationCreateRunLoopSource` and `IOPSCopyPowerSourcesInfo` — no polling of `pmset`. |
-| Apps | `NSWorkspace` launch / quit notifications. |
-| Processes | `pgrep -f` (or `kill(pid, 0)` for PIDs), checked every 5 seconds. |
-| Hotkey | Carbon `RegisterEventHotKey` — no Accessibility permission needed. |
+| Keep awake | [`IOPMAssertionCreateWithName`](https://developer.apple.com/documentation/iokit/1557134-iopmassertioncreatewithname), the same mechanism as `caffeinate` |
+| Lid closed | The kernel's own "ignore the lid" flag, `kPMSetClamshellSleepState` in [Apple's source](https://github.com/apple-oss-distributions/xnu/blob/main/iokit/Kernel/RootDomainUserClient.cpp). It isn't a documented API, so a future macOS could change it |
+| Extra lid protection | `pmset disablesleep`, held by a small root script that restores normal sleep when Caffeine turns off, quits or crashes. It's `lidGuardScript` in [`Sources/Logic.swift`](Sources/Logic.swift) |
+| Busy | CPU use: on after 30 seconds of at least one core's work, off after 3 quiet minutes |
+| Processes | `ps`, checked every 5 seconds and matched on whole words |
+| Shortcut | Carbon `RegisterEventHotKey`, which needs no Accessibility permission |
 
-## 🔐 Permissions & safety
+If your Mac ever refuses to sleep, open the panel. Caffeine checks for `disablesleep` left on by anything and offers to restore it. By hand, that's `sudo pmset -a disablesleep 0`.
 
-- **Admin password** — only for *Keep awake with lid closed*, because macOS requires it for `pmset`. Caffeine never stores it.
-- **Notifications** — optional, asked once on first launch.
-- If Caffeine ever crashes while lid-closed mode is on, the panel shows a **Restore** button (or run `sudo pmset -a disablesleep 0`).
-- ⚠️ Don't put your Mac in a bag while it's awake with the lid closed — it can overheat.
-
-## ❓ FAQ
-
-<details>
-<summary><b>Why does lid-closed mode ask for my password every time?</b></summary>
-
-`pmset disablesleep` is a system-wide setting that needs administrator rights. Caffeine asks through the standard macOS prompt each time rather than installing a privileged helper, which keeps the app small and easy to audit.
-</details>
-
-<details>
-<summary><b>Does it work on Intel Macs?</b></summary>
-
-Yes. Releases are universal (Apple silicon + Intel). Building from source with `bash build.sh` targets the Mac you're on; use `UNIVERSAL=1` for both.
-</details>
-
-<details>
-<summary><b>How is this different from <code>caffeinate</code> in Terminal?</b></summary>
-
-It uses the same power assertions, plus lid-closed mode, a low-battery cutoff, app/process/charger triggers and a menu bar UI — and it cleans up after itself when you quit.
-</details>
-
-## 🛠️ Project layout
+## Project layout
 
 ```
-Sources/Caffeine.swift     the whole app (AppKit status item + SwiftUI panel)
-Resources/Info.plist       bundle settings (menu-bar-only, macOS 12+)
-Resources/AppIcon.icns     app icon
-build.sh                   builds and ad-hoc signs Caffeine.app
-.github/workflows/         CI build on every push, release on every v* tag
+Sources/Logic.swift    every decision, with no side effects
+Sources/System.swift   power, lid, battery, CPU and processes
+Sources/Model.swift    the app's state
+Sources/Panel.swift    the panel      Sources/Cup.swift   the cup
+Sources/Theme.swift    colors         Sources/App.swift   menu bar icon and shortcut
+Tests/main.swift       tests          test.sh             runs them
+Tools/snapshot.sh      renders the panel to PNG
 ```
 
-## 🤝 Contributing
+## Contributing
 
-Issues and pull requests are welcome — bug reports with your macOS version and Mac model help a lot. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Issues and pull requests are welcome. For bugs, your macOS version and Mac model help a lot. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## 📄 License
+## License
 
 [MIT](LICENSE) © 2026 [Ishfaq Ahmad Bhat](https://github.com/Iamishfaq07)
