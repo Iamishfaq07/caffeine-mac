@@ -9,3 +9,8 @@ icon_size = 120
 text_size = 13
 icon_locations = {"Caffeine.app": (150, 190), "Applications": (450, 190)}
 format = "UDZO"
+
+# dmgbuild 1.6.5 also stores the background as a bookmark, which makes macOS 26 show none. Version 1.6.7 stopped
+# doing that but needs a newer Python than Apple ships, so skip the bookmark here.
+import dmgbuild.core
+dmgbuild.core.Bookmark.for_file = lambda path: None
