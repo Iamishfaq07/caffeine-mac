@@ -171,6 +171,13 @@ enum Machine {
         return ids.prefix(Int(count)).contains { CGDisplayIsBuiltin($0) == 0 }
     }
 
+    /// True when the app was opened inside its disk image, or from a download that macOS runs from a hidden copy.
+    /// Either one goes away, and "Open at login" with it.
+    static var runsFromDownload: Bool {
+        let path = Bundle.main.bundlePath
+        return path.hasPrefix("/Volumes/") || path.contains("/AppTranslocation/")
+    }
+
     static var secondsSinceInput: TimeInterval {
         CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
     }
@@ -185,6 +192,16 @@ enum Machine {
     static func screenOff() {
         Task { _ = await run("/usr/bin/pmset", ["displaysleepnow"]) }
     }
+}
+
+/// Two copies would fight over the lid flag, so the one opened last (often an update) replaces the others.
+func quitOtherCopies() {
+    guard let id = Bundle.main.bundleIdentifier else { return }
+    let others = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { $0.processIdentifier != getpid() }
+    others.forEach { $0.terminate() }
+    // Let them put normal sleep back before this copy takes over.
+    let deadline = Date() + 3
+    while Date() < deadline, others.contains(where: { kill($0.processIdentifier, 0) == 0 }) { usleep(50_000) }
 }
 
 /// Measures how many cores' worth of CPU has been in use since the last call.
@@ -216,14 +233,9 @@ struct CPUSampler {
 /// A number is a PID. Anything else is matched against running command lines. nil means we couldn't look.
 func processIsRunning(_ query: String) async -> Bool? {
     if let pid = Int32(query) { return pid > 0 && (kill(pid, 0) == 0 || errno == EPERM) }
-    let own = getpid()
-    let list = await run("/bin/ps", ["-axo", "pid=,args="])
+    let list = await run("/bin/ps", ["-axo", "pid=,ppid=,args="])
     guard list.status == 0, !list.output.isEmpty else { return nil }
-    return list.output.split(separator: "\n").contains { line in
-        let parts = line.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
-        guard parts.count == 2, let pid = Int32(parts[0]), pid != own else { return false }
-        return commandLine(String(parts[1]), matches: query)
-    }
+    return processList(list.output, shows: query, ignoring: getpid())
 }
 
 /// Runs a tool off the main thread and returns what it printed.

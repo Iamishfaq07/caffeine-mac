@@ -24,11 +24,12 @@ func minutes(_ text: String) -> Double? {
 
 // Typed times
 for (text, want) in [("45", 45.0), ("90m", 90), ("1.5h", 90), ("1h30m", 90), ("1h30", 90), (" 2 h ", 120),
+                     ("90 min", 90), ("2 hours", 120), ("1 hr 30 mins", 90), ("1 hour", 60), ("45 Minutes", 45),
                      ("17:30", 330), ("5pm", 300), ("5:30PM", 330), ("12am", 720), ("12pm", 1440), ("11:00", 1380)] {
     expect(minutes(text) == want, "\(text) should be \(want) minutes, got \(String(describing: minutes(text)))")
 }
 for bad in ["", "inf", "infinity", "nan", "1e300", "0x10", "-5", "0", "abc", "25:00", "12:75", "13pm", "1:2:3",
-            ":30", "5:", "h", "m", "99999999999999999999", "200h", "1..5"] {
+            ":30", "5:", "h", "m", "hours", "+5:30", "-0:30", "5:+3", "99999999999999999999", "200h", "1..5"] {
     expect(minutes(bad) == nil, "\"\(bad)\" should be rejected")
 }
 expect(shortRemaining(3601) == "1h 01m", "short time rounds up")
@@ -68,6 +69,16 @@ expect(commandLine("/Applications/Burp Suite.app/Contents/MacOS/Burp Suite", mat
 expect(commandLine("c++ main.cc", matches: "c++"), "regex characters are plain text")
 expect(!commandLine("vim nmap-notes.txt", matches: "nmap"), "part of a word is not a match")
 expect(!commandLine("nmap", matches: ""), "empty query")
+
+let ps = """
+  100     1 /Applications/Caffeine.app/Contents/MacOS/Caffeine
+  101   100 /bin/ps -axo pid=,ppid=,args=
+  102   100 /Applications/Caffeine.app/Contents/MacOS/Caffeine --release-lid-after 100
+  200     1 /opt/homebrew/bin/nmap -sV host
+"""
+expect(processList(ps, shows: "nmap", ignoring: 100), "finds a process")
+expect(!processList(ps, shows: "ps", ignoring: 100), "the ps that Caffeine runs is not a match")
+expect(!processList(ps, shows: "caffeine", ignoring: 100), "Caffeine and its helper are not a match")
 
 // Busy
 var meter = BusyMeter()

@@ -232,7 +232,7 @@ private struct DurationBar: View {
                 }
                 .transition(.opacity)
                 if rejected {
-                    Text("Try 45, 1h30m, 17:30 or 5pm. The longest is 7 days.")
+                    Text("Try 45, 2 hours, 1h30m, 17:30 or 5pm. The longest is 7 days.")
                         .font(.system(size: 11))
                         .foregroundColor(.red)
                         .frame(maxWidth: .infinity, alignment: .leading)
