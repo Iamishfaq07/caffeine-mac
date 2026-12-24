@@ -425,6 +425,7 @@ final class CaffeineModel: ObservableObject {
         Task {
             if await Lid.startGuard() {
                 guardState = .running
+                guardChecked = Date()        // typing the password took time; give the script a minute from now
             } else {
                 guardState = .stopped
                 lidGuard = false

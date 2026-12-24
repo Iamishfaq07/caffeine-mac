@@ -55,7 +55,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         registerHotKey()
 
         // `kill` and logout scripts send SIGTERM, which would otherwise skip shutdown().
-        signal(SIGTERM, SIG_IGN)
+        // An empty handler, not SIG_IGN: programs we start would inherit "ignore", and then the lid helper
+        // couldn't be stopped and the root script couldn't restore sleep at shutdown.
+        signal(SIGTERM) { _ in }
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         source.setEventHandler { NSApp.terminate(nil) }
         source.resume()

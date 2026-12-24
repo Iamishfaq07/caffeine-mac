@@ -32,6 +32,15 @@ jobs:
           held() { pmset -g assertions | grep -c 'Caffeine is keeping' || true; }
           open Caffeine.app; sleep 4
           pgrep -x Caffeine
+
+          # Helpers inherit ignored signals, so the app must not ignore SIGTERM (bit 0x4000).
+          ignores_term() { echo "ignored signals of $1: $(ps -o ignored= -p "$1")"; [ $(( 0x$(ps -o ignored= -p "$1" | tr -d ' ') & 0x4000 )) -ne 0 ]; }
+          sh -c "trap '' TERM; exec sleep 60" & control=$!
+          sleep 1
+          ignores_term "$control"
+          if ignores_term "$(pgrep -x Caffeine)"; then echo "FAIL: Caffeine ignores SIGTERM"; exit 1; fi
+          kill -9 "$control"
+
           open -g 'caffeine://on?for=45m'; sleep 3
           pmset -g assertions | grep 'Caffeine is keeping'
           open -g 'caffeine://off'; sleep 3
