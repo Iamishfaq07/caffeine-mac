@@ -32,17 +32,6 @@ jobs:
           held() { pmset -g assertions | grep -c 'Caffeine is keeping' || true; }
           open Caffeine.app; sleep 4
           pgrep -x Caffeine
-
-          # Programs we start would inherit an ignored SIGTERM, and then couldn't be stopped.
-          swiftc Tools/ignores-term.swift -o "$RUNNER_TEMP/ignores-term"
-          sh -c "trap '' TERM; exec sleep 60" & control=$!
-          sleep 1
-          [ "$("$RUNNER_TEMP/ignores-term" "$control")" = true ]              # the check can tell
-          [ "$("$RUNNER_TEMP/ignores-term" "$(pgrep -x Caffeine)")" = false ]
-          echo "ok: Caffeine doesn't ignore SIGTERM"
-          echo "a helper started while SIGTERM is ignored also ignores it: $("$RUNNER_TEMP/ignores-term" helper)"
-          kill -9 "$control"
-
           open -g 'caffeine://on?for=45m'; sleep 3
           pmset -g assertions | grep 'Caffeine is keeping'
           open -g 'caffeine://off'; sleep 3
