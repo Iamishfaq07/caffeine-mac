@@ -56,9 +56,13 @@ struct Conditions {
 
 // MARK: - Typed times
 
-/// Understands `45`, `90m`, `1.5h`, `1h30m`, `17:30`, `5pm` and `5:30pm`. Returns nil for anything else.
+/// Understands `45`, `90m`, `90 min`, `1.5h`, `2 hours`, `1h30m`, `17:30`, `5pm` and `5:30pm`. Returns nil for anything else.
 func parseEnd(_ raw: String, now: Date = Date(), calendar: Calendar = .current) -> Date? {
-    let text = raw.lowercased().filter { !$0.isWhitespace }
+    var text = raw.lowercased().filter { !$0.isWhitespace }
+    for (word, letter) in [("hours", "h"), ("hour", "h"), ("hrs", "h"), ("hr", "h"),
+                           ("minutes", "m"), ("minute", "m"), ("mins", "m"), ("min", "m")] {
+        text = text.replacingOccurrences(of: word, with: letter)
+    }
     guard !text.isEmpty else { return nil }
 
     if text.contains(":") || text.hasSuffix("am") || text.hasSuffix("pm") {
@@ -89,7 +93,7 @@ private func parseClock(_ text: String, now: Date, calendar: Calendar) -> Date? 
     let twelveHour = isPM || text.hasSuffix("am")
     if twelveHour { body = body.dropLast(2) }
 
-    let parts = body.split(separator: ":", omittingEmptySubsequences: false).map { Int($0) }
+    let parts = body.split(separator: ":", omittingEmptySubsequences: false).map(wholeNumber)
     guard (1...2).contains(parts.count), var hour = parts[0] else { return nil }
     let minute: Int
     if parts.count == 2 {
@@ -105,6 +109,11 @@ private func parseClock(_ text: String, now: Date, calendar: Calendar) -> Date? 
     guard (0..<24).contains(hour), (0..<60).contains(minute) else { return nil }
     return calendar.nextDate(after: now, matching: DateComponents(hour: hour, minute: minute, second: 0),
                              matchingPolicy: .nextTime)
+}
+
+/// Digits only: `Int("+5")` and `Int("-0")` both succeed.
+private func wholeNumber(_ text: Substring) -> Int? {
+    text.allSatisfy { ("0"..."9").contains($0) } ? Int(text) : nil
 }
 
 /// Digits and one decimal point only: `Double("inf")`, `Double("1e300")` and `Double("0x10")` all succeed.
@@ -136,6 +145,17 @@ func commandLine(_ command: String, matches query: String) -> Bool {
         zip(words[start...], wanted).allSatisfy { word, want in
             word == want || word.split(separator: "/").last == want
         }
+    }
+}
+
+/// Looks for `query` in the output of `ps -axo pid=,ppid=,args=`, leaving out Caffeine (`own`) and what it started,
+/// which includes that `ps`.
+func processList(_ output: String, shows query: String, ignoring own: Int32) -> Bool {
+    output.split(separator: "\n").contains { line in
+        let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+        guard parts.count == 3, let pid = Int32(parts[0]), let parent = Int32(parts[1]),
+              pid != own, parent != own else { return false }
+        return commandLine(String(parts[2]), matches: query)
     }
 }
 

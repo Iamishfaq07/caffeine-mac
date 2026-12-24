@@ -71,7 +71,7 @@ final class CaffeineModel: ObservableObject {
     private var lidWatch = LidWatch()
     private var busyMeter = BusyMeter()
     private var cpu = CPUSampler()
-    private var lowBatteryNotified = false
+    private var pauseNotified = false
     private var checkingProcess = false
     private var tickTimer: Timer?
     private var endTimer: Timer?
@@ -143,6 +143,9 @@ final class CaffeineModel: ObservableObject {
 
         apply()
         checkForStuckSleep()
+        if Machine.runsFromDownload {
+            notice = Notice(symbol: "arrow.down.app", text: "Drag Caffeine to Applications, then open it from there.")
+        }
     }
 
     func shutdown() {
@@ -516,6 +519,10 @@ final class CaffeineModel: ObservableObject {
         guard #available(macOS 13.0, *) else { return }
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            if on, SMAppService.mainApp.status == .requiresApproval {
+                notice = Notice(symbol: "gearshape", text: "Allow Caffeine in System Settings > General > Login Items.")
+                SMAppService.openSystemSettingsLoginItems()
+            }
         } catch {
             notice = Notice(symbol: "exclamationmark.triangle.fill",
                             text: "Couldn't change Open at login. Move Caffeine to Applications and try again.", isWarning: true)
@@ -576,12 +583,14 @@ final class CaffeineModel: ObservableObject {
     // MARK: Notifications
 
     private func notifyAboutPause(_ next: Status) {
-        if case .paused(.lowBattery(let percent)) = next {
-            if !lowBatteryNotified { notify("Battery at \(percent)%. Caffeine is paused until you plug in.") }
-            lowBatteryNotified = true
-        } else {
-            lowBatteryNotified = false
+        let text: String
+        switch next {
+        case .paused(.lowBattery(let percent)): text = "Battery at \(percent)%. Caffeine is paused until you plug in."
+        case .paused(.heat): text = "Your Mac is too hot. Caffeine is paused until it cools down."
+        default: pauseNotified = false; return
         }
+        if !pauseNotified { notify(text) }
+        pauseNotified = true
     }
 
     func notify(_ text: String) {

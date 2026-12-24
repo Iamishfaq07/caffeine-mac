@@ -27,7 +27,7 @@
 |---|---|
 | **Lid closed** | Keep working with the lid shut. No external display, no password. Open the lid and Caffeine tells you whether your Mac really stayed awake. |
 | **A cup that drains** | The drink in the panel and in the menu bar goes down as your timer does. |
-| **Timers** | One click for 15 minutes to 8 hours, or no end. Or type `45`, `1h30m`, `17:30` or `5pm`. Add more time while it runs. |
+| **Timers** | One click for 15 minutes to 8 hours, or no end. Or type `45`, `2 hours`, `1h30m`, `17:30` or `5pm`. Add more time while it runs. |
 | **Automatic** | Turn on while an app is open, until a process ends, on the charger, with a display connected, or while your Mac is busy. |
 | **Safe on battery** | Pauses at the battery level you choose, and when your Mac gets too hot. |
 | **Screen off, Mac on** | Turn the screen off with one click and let the work carry on. |
@@ -51,6 +51,8 @@
    ```bash
    xattr -dr com.apple.quarantine /Applications/Caffeine.app
    ```
+
+To update, quit Caffeine and do the same again. Your settings stay.
 
 ### Build from source
 

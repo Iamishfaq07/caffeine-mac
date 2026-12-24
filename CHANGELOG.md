@@ -1,6 +1,25 @@
-## Caffeine v2.0.1
+## Caffeine v2.1.0
 
-- Easier to install: double-click `Caffeine.dmg` and drag Caffeine onto Applications.
+**Easier to install**
+
+- Caffeine now comes as a disk image: double-click `Caffeine.dmg` and drag Caffeine onto Applications.
+- If you open it without moving it to Applications first, Caffeine reminds you.
+- Opening a new version replaces the one that's running. Two copies used to run side by side and could undo each other's lid-closed mode.
+
+**New**
+
+- Type times the way you say them: `90 min`, `2 hours`, `1 hr 30 min`.
+- A notification when Caffeine pauses because your Mac is too hot.
+- A notification when a `caffeine://` link has a mistake in it, instead of nothing happening.
+- If macOS wants you to approve Open at login, Caffeine takes you to the right settings page.
+
+**Fixed**
+
+- Starting Caffeine with a link could ask for your password twice and leave extra lid protection off.
+- Closing the panel gives the keyboard back to the app you were using.
+- Notifications no longer go missing while Caffeine is the active app.
+- Waiting for a process called `ps` no longer waits forever.
+- Times like `-0:30` are rejected.
 
 **Install:** the app isn't notarized, so the first time macOS blocks it: open **System Settings > Privacy & Security** and choose **Open Anyway**.
 

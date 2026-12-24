@@ -39,6 +39,18 @@ jobs:
           pkill -TERM -x Caffeine; sleep 3
           ! pgrep -x Caffeine
 
+      - name: A link can launch the app, and a second copy replaces the first
+        run: |
+          open -g 'caffeine://on?for=45m'; sleep 5
+          pmset -g assertions | grep 'Caffeine is keeping'
+          first="$(pgrep -x Caffeine)"
+          mkdir -p copy; cp -R Caffeine.app copy/
+          open copy/Caffeine.app; sleep 5
+          second="$(pgrep -x Caffeine)"
+          [ "$(echo "$second" | wc -l)" -eq 1 ] && [ "$first" != "$second" ]
+          pkill -TERM -x Caffeine; sleep 3
+          rm -rf copy
+
       - name: The lid flag is released after a crash
         run: |
           sleep 300 & app=$!

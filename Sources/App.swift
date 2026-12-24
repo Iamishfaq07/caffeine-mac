@@ -4,6 +4,7 @@
 import AppKit
 import Carbon.HIToolbox
 import SwiftUI
+import UserNotifications
 
 @main
 struct CaffeineMain {
@@ -25,7 +26,7 @@ struct CaffeineMain {
 private let hotKeyPressed = Notification.Name("CaffeineHotKeyPressed")
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNotificationCenterDelegate {
     private let model = CaffeineModel()
     private let popover = NSPopover()
     private var statusItem: NSStatusItem!
@@ -34,6 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var pour: Timer?
     private var shownLevel: CGFloat = 0
     private var drawnLook = ""
+    private var started = false
+    private var earlyLinks: [URL] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -61,13 +64,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         source.resume()
         quitSignal = source
 
+        UNUserNotificationCenter.current().delegate = self
+        quitOtherCopies()
         model.start()
+        started = true
+        open(earlyLinks)
+        earlyLinks = []
     }
 
     func applicationWillTerminate(_ notification: Notification) { model.shutdown() }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        urls.compactMap { Command(url: $0) }.forEach(model.perform)
+        // A link that launches Caffeine arrives before applicationDidFinishLaunching.
+        if started { open(urls) } else { earlyLinks += urls }
+    }
+
+    private func open(_ links: [URL]) {
+        for link in links {
+            if let command = Command(url: link) {
+                model.perform(command)
+            } else {
+                model.notify("Caffeine doesn't understand \(link.absoluteString.prefix(80))")
+            }
+        }
+    }
+
+    /// Without this, macOS hides our notifications while Caffeine is the active app.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
     }
 
     // MARK: Panel
@@ -87,7 +112,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    func popoverDidClose(_ notification: Notification) { model.panelVisible = false }
+    func popoverDidClose(_ notification: Notification) {
+        model.panelVisible = false
+        // Give the keyboard back to the app the user came from.
+        DispatchQueue.main.async { [popover] in
+            if NSApp.isActive, !popover.isShown { NSApp.hide(nil) }
+        }
+    }
 
     // MARK: Menu bar icon
 
